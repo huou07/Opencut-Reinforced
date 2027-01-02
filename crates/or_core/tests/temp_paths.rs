@@ -25,6 +25,13 @@ const REVIEWED: &[(&str, &str)] = &[
         "TransientDirectory: a Drop guard removes it on every path, including a panic",
     ),
     (
+        "crates/or_app_bridge/src/api/web_surface/runtime_setup.rs",
+        "a temporary speech-runtime folder holds the downloaded archive and its extracted \
+         tree while the runtime is installed; remove_dir_all removes it on every return \
+         of the install block, success or error (a failed create_dir_all leaves nothing \
+         to remove)",
+    ),
+    (
         "crates/or_app_bridge/src/lib.rs",
         "the panic crash-diagnostic log opencut-reinforced-errors.log, opened append-only \
          from the panic hook; the operator or OS temp cleanup removes it",
@@ -33,6 +40,12 @@ const REVIEWED: &[(&str, &str)] = &[
         "crates/or_cli/src/commands/scene3d.rs",
         "staged downloaded or user-asset model bytes for `3d import`; the staging folder is \
          removed after the model is copied into the scene and on copy failure",
+    ),
+    (
+        "crates/or_cli/src/commands/test.rs",
+        "the or test sandbox root and the X display probe (display_in_use) both live in \
+         the OS temp directory; the sandbox is removed at the end of the run (kept only \
+         with --keep-sandbox-on-fail) and the X socket probe only reads",
     ),
     (
         "crates/or_core/src/audio_cleanup.rs",
@@ -48,6 +61,11 @@ const REVIEWED: &[(&str, &str)] = &[
         "crates/or_media/src/encoder.rs",
         "the muxer probe: it opens a real output to learn whether this build can write the \
          container, and removes the file it wrote in the same function",
+    ),
+    (
+        "crates/or_os_adapter_deb_x86/src/lib.rs",
+        "the Linux garbage-clean plan lists the OS temp directory as a candidate root \
+         for the temp category; the collector reports an entry and never creates there",
     ),
     (
         "crates/or_platform/src/lib.rs",

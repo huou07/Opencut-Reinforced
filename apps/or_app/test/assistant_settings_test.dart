@@ -212,6 +212,36 @@ void main() {
     expect(launch.kind, AssistantHarnessKind.dsh);
   });
 
+  test(
+    'Windows harness search includes the Antigravity CLI default folder',
+    () {
+      const windows = HostPlatform(
+        isWindows: true,
+        isMacOS: false,
+        isLinux: false,
+        environment: {
+          'USERPROFILE': r'C:\Users\ana',
+          'LOCALAPPDATA': r'C:\Users\ana\AppData\Local',
+          'APPDATA': r'C:\Users\ana\AppData\Roaming',
+          'PATH': '',
+        },
+        executablePath: r'C:\or\or_app.exe',
+      );
+      final directories = harnessSearchDirectories(windows);
+      expect(
+        directories,
+        contains(r'C:\Users\ana\AppData\Local\agy\bin'),
+        reason: 'the Antigravity CLI installer puts agy.exe here on Windows',
+      );
+      expect(
+        directories,
+        contains(r'C:\Users\ana\AppData\Local\node'),
+        reason:
+            'npm .cmd shims call node through PATH; a per-user Node lives here',
+      );
+    },
+  );
+
   test('a harness on PATH is found without a configured path', () async {
     final root = await Directory.systemTemp.createTemp('or-harness-path-');
     addTearDown(() => root.delete(recursive: true));

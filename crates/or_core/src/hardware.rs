@@ -80,6 +80,12 @@ pub struct EncoderCandidate {
     pub hardware: bool,
     /// Why a present encoder did not open, phrased for a person.
     pub note: Option<String>,
+    /// Whether the probe opened this encoder for a 10-bit frame (`P010LE`
+    /// or `YUV420P10LE`), when it is a hardware or software encoder that
+    /// could carry 10-bit H.264.
+    pub opens_10bit: bool,
+    /// Largest canvas dimension the encoder accepts (0 = no stated ceiling).
+    pub max_dimension: u32,
 }
 
 /// The encoder an export job will open, and the reasons around it.
@@ -435,6 +441,45 @@ pub fn plan_h264_encoding(
     requested: Option<&str>,
     candidates: &[EncoderCandidate],
 ) -> ExportEncodingPlan {
+    plan_h264_encoding_for(profile, requested, candidates, 8, 0, 0)
+}
+
+/// Plans the H.264 encoder for one export profile: its width/height and
+/// bit depth (10-bit uses the probe's `opens_10bit`), so a machine whose
+/// hardware lanes only open 8-bit (or refuse the canvas) falls through to an
+/// encoder that can really carry **this** profile instead of the first 8-bit
+/// entry.
+pub fn plan_h264_encoding_for(
+    profile: PerformanceProfile,
+    requested: Option<&str>,
+    candidates: &[EncoderCandidate],
+    bit_depth: u8,
+    width: u32,
+    height: u32,
+) -> ExportEncodingPlan {
+    let fits = |candidate: &EncoderCandidate| -> bool {
+        if !candidate.present || !candidate.opens {
+            return false;
+        }
+        if bit_depth >= 10 && !candidate.opens_10bit {
+            return false;
+        }
+        if candidate.max_dimension > 0
+            && (width > candidate.max_dimension || height > candidate.max_dimension)
+        {
+            return false;
+        }
+        true
+    };
+    plan_h264_encoding_inner(profile, requested, candidates, &fits)
+}
+
+fn plan_h264_encoding_inner(
+    profile: PerformanceProfile,
+    requested: Option<&str>,
+    candidates: &[EncoderCandidate],
+    fits: &dyn Fn(&EncoderCandidate) -> bool,
+) -> ExportEncodingPlan {
     let mut notes = Vec::new();
     let mut fallback = None;
 
@@ -445,7 +490,7 @@ pub fn plan_h264_encoding(
                     "this build does not carry the {name} encoder; choosing automatically"
                 ));
             }
-            Some(candidate) if candidate.present && candidate.opens => {
+            Some(candidate) if fits(candidate) => {
                 return ExportEncodingPlan {
                     profile,
                     h264_encoder: Some(candidate.name.clone()),
@@ -465,7 +510,7 @@ pub fn plan_h264_encoding(
 
     let usable: Vec<&EncoderCandidate> = candidates
         .iter()
-        .filter(|candidate| candidate.present && candidate.opens)
+        .filter(|candidate| fits(candidate))
         .collect();
     let chosen = usable
         .iter()
@@ -644,7 +689,10 @@ mod estimate_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{EncoderCandidate, PerformanceProfile, apply_canvas_floor, plan_h264_encoding};
+    use super::{
+        EncoderCandidate, PerformanceProfile, apply_canvas_floor, plan_h264_encoding,
+        plan_h264_encoding_for,
+    };
 
     fn candidate(name: &str, opens: bool, hardware: bool) -> EncoderCandidate {
         EncoderCandidate {
@@ -653,6 +701,8 @@ mod tests {
             opens,
             hardware,
             note: (!opens).then(|| format!("{name} did not open")),
+            opens_10bit: opens,
+            max_dimension: 0,
         }
     }
 
@@ -702,6 +752,63 @@ mod tests {
         assert_eq!(plan.h264_encoder.as_deref(), Some("h264_mf"));
         assert!(plan.hardware);
         assert_eq!(plan.fallback, None);
+    }
+
+    #[test]
+    fn a_10bit_h264_export_skips_an_8bit_only_hardware_lane() {
+        let mut nvenc = candidate("h264_qsv", true, true);
+        nvenc.opens_10bit = false;
+        let mut software = candidate("libx264", true, false);
+        software.opens_10bit = true;
+        let candidates = vec![nvenc, software];
+        // 8-bit: the hardware lane opens.
+        let plan = plan_h264_encoding_for(
+            PerformanceProfile::Automatic,
+            None,
+            &candidates,
+            8,
+            1920,
+            1080,
+        );
+        assert_eq!(plan.h264_encoder.as_deref(), Some("h264_qsv"));
+        // 10-bit: qsv opened only 8-bit, so the 10-bit-capable lane is chosen.
+        let plan = plan_h264_encoding_for(
+            PerformanceProfile::Automatic,
+            None,
+            &candidates,
+            10,
+            1920,
+            1080,
+        );
+        assert_eq!(plan.h264_encoder.as_deref(), Some("libx264"));
+        assert!(plan.software);
+    }
+
+    #[test]
+    fn a_lane_with_a_smaller_dimension_ceiling_is_skipped_for_a_large_canvas() {
+        let mut mf = candidate("h264_mf", true, true);
+        mf.max_dimension = 4096;
+        let mut nvenc = candidate("h264_nvenc", true, true);
+        nvenc.max_dimension = 8192;
+        let candidates = vec![mf, nvenc];
+        let plan = plan_h264_encoding_for(
+            PerformanceProfile::Automatic,
+            None,
+            &candidates,
+            8,
+            7680,
+            4320,
+        );
+        assert_eq!(plan.h264_encoder.as_deref(), Some("h264_nvenc"));
+        let plan = plan_h264_encoding_for(
+            PerformanceProfile::Automatic,
+            None,
+            &candidates,
+            8,
+            1920,
+            1080,
+        );
+        assert_eq!(plan.h264_encoder.as_deref(), Some("h264_mf"));
     }
 
     #[test]
@@ -761,6 +868,8 @@ mod tests {
                 opens: false,
                 hardware: true,
                 note: Some("no CUDA device".to_owned()),
+                opens_10bit: false,
+                max_dimension: 0,
             },
             candidate("libx264", true, false),
         ];

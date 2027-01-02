@@ -102,4 +102,45 @@ void main() {
     expect(find.byKey(const ValueKey('export-progress')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('the progress badge shows the measured fps while running', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final progress = ValueNotifier<ExportProgress>(
+      const ExportProgress(
+        phase: ExportProgressPhase.running,
+        currentFrame: 120,
+        totalFrames: 300,
+        fps: 42.5,
+      ),
+    );
+    addTearDown(progress.dispose);
+    await tester.pumpWidget(_bar(compact: true, progress: progress));
+    expect(find.text('120/300 · 42.5 fps'), findsOneWidget);
+
+    // Before any rate has been measured the badge is the counts alone.
+    progress.value = const ExportProgress(
+      phase: ExportProgressPhase.running,
+      currentFrame: 0,
+      totalFrames: 300,
+    );
+    await tester.pump();
+    expect(find.text('0/300'), findsOneWidget);
+    expect(find.textContaining('fps'), findsNothing);
+
+    // Desktop reads the same measurement.
+    tester.view.physicalSize = const Size(1280, 800);
+    progress.value = const ExportProgress(
+      phase: ExportProgressPhase.running,
+      currentFrame: 120,
+      totalFrames: 300,
+      fps: 42.5,
+    );
+    await tester.pumpWidget(_bar(compact: false, progress: progress));
+    expect(find.text('120 / 300 frames · 40% · 42.5 fps'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

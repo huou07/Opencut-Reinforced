@@ -53,7 +53,7 @@ impl ExportQueueStatus {
 }
 
 /// One export as the queue panel draws it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExportQueueItem {
     pub job_id: JobId,
     pub project_id: String,
@@ -102,10 +102,14 @@ pub struct ExportQueueItem {
     pub audio_channels: u32,
     #[serde(default)]
     pub prores_profile: String,
+    /// Measured export throughput in frames per second over a short window,
+    /// `None` while the job is preparing or has not reported two ticks yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fps_now: Option<f32>,
 }
 
 /// Everything known about the queue at one instant.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ExportQueueSnapshot {
     pub running: Option<ExportQueueItem>,
     pub waiting: Vec<ExportQueueItem>,
@@ -204,7 +208,7 @@ pub struct ExportQueueRequest {
 
 /// Errors from queue mutations, carrying the latest snapshot so a UI can update
 /// from the answer even when the requested action lost a race.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ExportQueueError {
     QueueFull {
         message: String,
@@ -417,6 +421,7 @@ impl ExportQueueCoordinator {
             audio_bit_depth: request.audio_bit_depth,
             audio_channels: request.audio_channels,
             prores_profile: request.prores_profile,
+            fps_now: None,
         };
         state.waiting.push_back(WaitingJob {
             item: item.clone(),
@@ -592,11 +597,15 @@ fn finish_item(
     control: &JobContext,
     outcome: Result<Result<(), ExportQueueFailure>, Box<dyn std::any::Any + Send>>,
 ) -> ExportQueueItem {
-    if let Some(JobProgress { completed, total }) = control.progress() {
+    if let Some(JobProgress {
+        completed, total, ..
+    }) = control.progress()
+    {
         item.current_frame = completed;
         if total > 0 {
             item.total_frames = total;
         }
+        item.fps_now = control.fps();
     }
     item.detail = control.detail_line().or(item.detail);
     item.position_in_queue = 0;
@@ -653,11 +662,15 @@ fn snapshot_locked(state: &State) -> ExportQueueSnapshot {
         let mut item = running.item.clone();
         item.status = ExportQueueStatus::Running;
         item.position_in_queue = 0;
-        if let Some(JobProgress { completed, total }) = running.control.progress() {
+        if let Some(JobProgress {
+            completed, total, ..
+        }) = running.control.progress()
+        {
             item.current_frame = completed;
             if total > 0 {
                 item.total_frames = total;
             }
+            item.fps_now = running.control.fps();
         }
         if let Some(detail) = running.control.detail_line() {
             item.detail = Some(detail);

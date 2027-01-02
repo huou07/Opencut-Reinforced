@@ -19,6 +19,7 @@ or_scratch = { path = "../or_scratch" }
 
 [target.'cfg(unix)'.dev-dependencies]
 or_os_adapter_deb_x86 = { path = "../or_os_adapter_deb_x86" }
+or_os_adapter_mac_arm = { path = "../or_os_adapter_mac_arm" }
 
 [lints]
 workspace = true

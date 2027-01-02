@@ -181,7 +181,7 @@ pub struct DescribeResponse {
     pub salvage_available: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
     content = "result",
@@ -246,7 +246,7 @@ pub struct ResolvedSaveResponse {
 /// one stack slot rather than a per-item cost — while a `Box` would add an allocation to
 /// every answer in the commonest path to save nothing on the rare ones.
 #[allow(clippy::large_enum_variant)]
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
     content = "body",
@@ -289,7 +289,7 @@ pub enum IpcErrorCode {
     UnsupportedPlatform,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "status",
     content = "body",
@@ -303,7 +303,7 @@ pub enum IpcResponseResult {
 }
 
 /// Strict response envelope. The client checks both version and request identity.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IpcResponse {
     pub protocol_version: u32,

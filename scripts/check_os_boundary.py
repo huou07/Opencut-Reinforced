@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Guard the OS adapter boundary.
 
-New `#[cfg(...target_os...)]` / `cfg!(...target_os...)`, `LD_LIBRARY_PATH`,
+New `#[cfg(...target_os...)]` / `cfg!(...target_os...)` (also `cfg(windows)`,
+`cfg(unix)`, `cfg(target_family = …)`), `LD_LIBRARY_PATH`,
 host path literals (`/tmp/`, `/usr/bin/`) and Dart process OS hardcodes are
 allowed only in `crates/or_os_adapter_*` and the composition root
 (`crates/or_app_bridge/src/platform.rs`). Existing legacy sites are frozen in
@@ -28,8 +29,13 @@ EXEMPT_FILES = {
 SCANNED_SUFFIXES = {".rs", ".sh", ".py", ".ps1"}
 ALLOWED_LABELS = {"legitimate-leaf", "awaiting-mac-win-host", "tool-script-linux"}
 
+# `target_os = "…"` plus the family gates that do the same job: a `cfg(windows)`
+# or `cfg(unix)` branch is an OS rule and must live in `or_os_adapter_*` or the
+# composition root like any other. `cfg(target_family = "…")` is the same rule
+# written another way.
 CFG_TARGET_OS = re.compile(
-    r"#\[cfg\b[^\]]*target_os|cfg!\([^)]*target_os",
+    r"#\[cfg\b[^\]]*(?:target_os|target_family|\bwindows\b|\bunix\b)"
+    r"|cfg!\([^)]*(?:target_os|target_family|\bwindows\b|\bunix\b)",
     re.DOTALL,
 )
 LD_LIBRARY_PATH = re.compile(r"\bLD_LIBRARY_PATH\b")
@@ -112,7 +118,14 @@ def main() -> int:
         if not file_path.is_file():
             continue
         text = file_path.read_text(encoding="utf-8", errors="replace")
-        cfg = len(CFG_TARGET_OS.findall(text)) if suffix != ".dart" else 0
+        if suffix == ".rs" and "/tests/" not in path and not path.endswith("frb_generated.rs"):
+            # Count the OS gates in production code only: a test module's
+            # `#[cfg(unix)]` describes the fixture host, not a product rule,
+            # and flutter_rust_bridge's generated file is not hand-written code.
+            cfg_text = "\n".join(production_rust_lines(text))
+        else:
+            cfg_text = ""
+        cfg = len(CFG_TARGET_OS.findall(cfg_text)) if suffix != ".dart" else 0
         ld = len(LD_LIBRARY_PATH.findall(text)) if suffix != ".dart" else 0
         if cfg or ld:
             allowed_cfg, allowed_ld, label = allowed.get(path, (0, 0, ""))

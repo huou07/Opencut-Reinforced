@@ -26,7 +26,7 @@ use std::{
 };
 
 const PROJECT_FORMAT_MARKER: &str = "opencut-reinforced-project";
-pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 21;
+pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 22;
 
 /// Canonical persistent state for a project.
 ///
@@ -295,6 +295,48 @@ impl ProjectDocument {
                     .as_ref()
                     .map(|context| context.manual_notes.as_str())
                     .unwrap_or("")
+    }
+
+    /// A digest of the user-visible content that [`Self::same_user_content`]
+    /// compares, without the revision counter.
+    ///
+    /// The recovery sidecar schema 2 records this instead of a second copy of
+    /// the base document: `same_user_content` ignores the authoring bundle and
+    /// the generated context — the parts that make a project file large — so
+    /// the base can be identified by its digest without storing it twice. Every
+    /// field `same_user_content` reads is hashed (length-prefixed, each
+    /// serialised by the same serde encoder the `.orproj` uses), and nothing
+    /// else is.
+    pub fn user_content_digest(&self) -> Result<String, ProjectCodecError> {
+        use sha2::{Digest, Sha256};
+        fn feed<T: Serialize>(hasher: &mut Sha256, value: &T) -> Result<(), ProjectCodecError> {
+            let bytes =
+                serde_json::to_vec(value).map_err(|_| ProjectCodecError::SerializationFailure)?;
+            hasher.update((bytes.len() as u64).to_le_bytes());
+            hasher.update(&bytes);
+            Ok(())
+        }
+        let mut hasher = Sha256::new();
+        // The wire forms the file encoder writes, minus the revision counter and
+        // the portable fields (`ProjectStateV12` holds media/timeline/sequences/
+        // shaders/ai_generation; `same_user_content` compares those plus the
+        // id, name, sessions and manual notes).
+        let wire = ProjectFileV20::from(self).project;
+        feed(&mut hasher, &wire.id)?;
+        feed(&mut hasher, &wire.name)?;
+        feed(&mut hasher, &wire.media)?;
+        feed(&mut hasher, &wire.timeline)?;
+        feed(&mut hasher, &wire.sequences)?;
+        feed(&mut hasher, &wire.shaders)?;
+        feed(&mut hasher, &wire.ai_generation)?;
+        feed(&mut hasher, &self.assistant_sessions)?;
+        let notes = self
+            .agent_context
+            .as_ref()
+            .map(|context| context.manual_notes.as_str())
+            .unwrap_or("");
+        feed(&mut hasher, &notes)?;
+        Ok(crate::digest::hex_lower(&hasher.finalize()))
     }
 
     pub const fn id(&self) -> ProjectId {
@@ -1921,7 +1963,7 @@ struct ProjectStateV13 {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ProjectFileV21 {
+pub(crate) struct ProjectFileV21 {
     format: String,
     schema_version: u32,
     project: ProjectStateV13,
@@ -3636,8 +3678,16 @@ impl fmt::Display for ProjectCodecError {
 
 impl Error for ProjectCodecError {}
 
-/// Encodes canonical project state as readable UTF-8 JSON with a trailing newline.
-pub fn encode_project(document: &ProjectDocument) -> Result<String, ProjectCodecError> {
+/// Validates the invariants the encoder enforces before it serialises.
+///
+/// Split from [`encode_project`] so a caller that needs the validation without
+/// the 13 MB pretty-printed string — `project_recovery::decode_project_value`
+/// checks a decoded document it already holds — does not pay for a serialisation
+/// it throws away. A document that passes this is a document `encode_project`
+/// would produce.
+pub(crate) fn validate_project_for_encode(
+    document: &ProjectDocument,
+) -> Result<(), ProjectCodecError> {
     // Every refusal here names the version this writer PRODUCES, not the version a
     // given check arrived in. A caller told "version 14 data is invalid" while writing
     // a version 16 file would be looking for a bug in a format nobody wrote — a
@@ -3686,10 +3736,114 @@ pub fn encode_project(document: &ProjectDocument) -> Result<String, ProjectCodec
             return Err(ProjectCodecError::InvalidV21Data);
         }
     }
+    Ok(())
+}
+
+/// Encodes canonical project state as schema-22 JSON with the blob store
+/// appended after the JSON line.
+///
+/// This is the form a `.orproj` file carries (see [`crate::project_wire`]):
+/// compact JSON, no `agent_context`, no duplicate scene/animation sources, and
+/// bundle blob payloads in a binary store (zlib or raw, never base64-inflated).
+pub fn encode_project_bytes(document: &ProjectDocument) -> Result<Vec<u8>, ProjectCodecError> {
+    validate_project_for_encode(document)?;
+    let mut value = serde_json::to_value(ProjectFileV21::from_document(document)?)
+        .map_err(|_| ProjectCodecError::SerializationFailure)?;
+    let store = crate::project_wire::patch_value_to_v22(&mut value)?;
+    let json =
+        serde_json::to_string(&value).map_err(|_| ProjectCodecError::SerializationFailure)?;
+    let mut bytes = Vec::with_capacity(json.len() + 1 + store.len());
+    bytes.extend_from_slice(json.as_bytes());
+    bytes.push(b'\n');
+    bytes.extend_from_slice(&store);
+    Ok(bytes)
+}
+
+/// Encodes canonical project state as readable UTF-8 JSON with a trailing newline.
+///
+/// The string form is the readable representation: indented, with `agent_context`
+/// and the bundle kept as the document holds them (blob payloads inline as
+/// `raw` or `zlib+base64`), so a caller that only holds text — tests, wire
+/// fixtures, the recovery checkpoint — can carry a complete document. The file
+/// writer uses [`encode_project_bytes`], the lean stored layout (compact, no
+/// regenerable fields, binary blob store).
+pub fn encode_project(document: &ProjectDocument) -> Result<String, ProjectCodecError> {
+    validate_project_for_encode(document)?;
     let mut encoded = serde_json::to_string_pretty(&ProjectFileV21::from_document(document)?)
         .map_err(|_| ProjectCodecError::SerializationFailure)?;
     encoded.push('\n');
     Ok(encoded)
+}
+
+/// Decodes a schema-22 file and returns the pending derived-context inputs
+/// (`had_agent_context`, manual notes) so the caller can restore the context
+/// after resolving project-relative media against the project folder.
+pub(crate) fn decode_project_bytes_deferred(
+    bytes: &[u8],
+) -> Result<(ProjectDocument, bool, Option<String>), ProjectCodecError> {
+    if let Some((header, store)) = crate::project_wire::split_wire(bytes)
+        && let Ok(mut value) = serde_json::from_str::<serde_json::Value>(header)
+        && let Some(version) = value
+            .get("schema_version")
+            .and_then(serde_json::Value::as_u64)
+    {
+        if version != u64::from(CURRENT_PROJECT_SCHEMA_VERSION) {
+            return Err(ProjectCodecError::UnsupportedSchemaVersion(version));
+        }
+        crate::project_wire::restore_blobs_from_store(&mut value, store)?;
+        let (had_agent_context, manual_notes) = crate::project_wire::take_agent_notes(&mut value);
+        let file: ProjectFileV21 = serde_json::from_value(value).map_err(|error| {
+            ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV21Data)
+        })?;
+        if file.format != PROJECT_FORMAT_MARKER
+            || file.schema_version != CURRENT_PROJECT_SCHEMA_VERSION
+        {
+            return Err(ProjectCodecError::InvalidV21Data);
+        }
+        let mut document = ProjectDocument::from_v21(file.project)?;
+        crate::project_wire::restore_derived_bundle_state(&mut document);
+        return Ok((document, had_agent_context, manual_notes));
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| ProjectCodecError::InvalidJson)?;
+    Ok((decode_project(text)?, false, None))
+}
+
+/// Decodes a schema-22 file (JSON header line + binary blob store).
+pub fn decode_project_bytes(bytes: &[u8]) -> Result<ProjectDocument, ProjectCodecError> {
+    // Split off the schema-22 blob store first: the store follows the first `\n`
+    // byte (compact JSON never contains a raw newline). A legacy file is
+    // multi-line JSON, so its "header" is not a complete document; the fallback
+    // below decodes it as text.
+    if let Some((header, store)) = crate::project_wire::split_wire(bytes)
+        && let Ok(mut value) = serde_json::from_str::<serde_json::Value>(header)
+        && let Some(version) = value
+            .get("schema_version")
+            .and_then(serde_json::Value::as_u64)
+    {
+        if version != u64::from(CURRENT_PROJECT_SCHEMA_VERSION) {
+            return Err(ProjectCodecError::UnsupportedSchemaVersion(version));
+        }
+        crate::project_wire::restore_blobs_from_store(&mut value, store)?;
+        let (had_agent_context, manual_notes) = crate::project_wire::take_agent_notes(&mut value);
+        let file: ProjectFileV21 = serde_json::from_value(value).map_err(|error| {
+            ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV21Data)
+        })?;
+        if file.format != PROJECT_FORMAT_MARKER
+            || file.schema_version != CURRENT_PROJECT_SCHEMA_VERSION
+        {
+            return Err(ProjectCodecError::InvalidV21Data);
+        }
+        let mut document = ProjectDocument::from_v21(file.project)?;
+        crate::project_wire::restore_derived_bundle_state(&mut document);
+        crate::project_wire::restore_derived_context(
+            &mut document,
+            had_agent_context,
+            manual_notes.as_deref(),
+        );
+        return Ok(document);
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| ProjectCodecError::InvalidJson)?;
+    decode_project(text)
 }
 
 /// Decodes a versioned `.orproj` JSON document into validated canonical state.
@@ -3895,6 +4049,36 @@ pub fn decode_project(encoded: &str) -> Result<ProjectDocument, ProjectCodecErro
                 return Err(ProjectCodecError::InvalidV21Data);
             }
             ProjectDocument::from_v21(file.project)
+        }
+        22 => {
+            // The inline (string) form of schema 22: slab payloads are still in
+            // each blob entry. A file carrying the binary store is read by
+            // `decode_project_bytes`. The encoder writes `agent_context_derived`
+            // (and the authored notes) beside the project, the same wire keys
+            // the binary-store path strips with `take_agent_notes`; the inline
+            // path has to strip them too, or a project `create_new` just saved
+            // cannot be read back (`unknown field agent_context_derived`).
+            let mut value: serde_json::Value = serde_json::from_str(encoded).map_err(|error| {
+                ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV21Data)
+            })?;
+            let (had_agent_context, manual_notes) =
+                crate::project_wire::take_agent_notes(&mut value);
+            let stripped =
+                serde_json::to_string(&value).map_err(|_| ProjectCodecError::InvalidV21Data)?;
+            let file: ProjectFileV21 = serde_json::from_str(&stripped).map_err(|error| {
+                ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV21Data)
+            })?;
+            if file.format != PROJECT_FORMAT_MARKER || file.schema_version != 22 {
+                return Err(ProjectCodecError::InvalidV21Data);
+            }
+            let mut document = ProjectDocument::from_v21(file.project)?;
+            crate::project_wire::restore_derived_bundle_state(&mut document);
+            crate::project_wire::restore_derived_context(
+                &mut document,
+                had_agent_context,
+                manual_notes.as_deref(),
+            );
+            Ok(document)
         }
         _ => Err(ProjectCodecError::UnsupportedSchemaVersion(schema_version)),
     }
@@ -4133,7 +4317,10 @@ mod tests {
         };
         let encoded = encode_project(&document).expect("a project holding a shader");
         assert!(
-            encoded.contains(r#""schema_version": 21"#),
+            encoded.contains(&format!(
+                r#""schema_version": {}"#,
+                CURRENT_PROJECT_SCHEMA_VERSION
+            )),
             "the writer must declare the current version"
         );
         assert!(encoded.contains(r#""shaders""#), "{encoded}");
@@ -4699,12 +4886,15 @@ mod tests {
 
     #[test]
     fn a_newer_file_is_refused_as_newer_rather_than_damaged() {
-        let input = encoded_project_with_revision("0")
-            .replace("\"schema_version\":1", "\"schema_version\":22");
+        let newer = u64::from(CURRENT_PROJECT_SCHEMA_VERSION) + 1;
+        let input = encoded_project_with_revision("0").replace(
+            "\"schema_version\":1",
+            &format!("\"schema_version\":{newer}"),
+        );
 
         assert_eq!(
             decode_project(&input),
-            Err(ProjectCodecError::UnsupportedSchemaVersion(22))
+            Err(ProjectCodecError::UnsupportedSchemaVersion(newer))
         );
     }
 

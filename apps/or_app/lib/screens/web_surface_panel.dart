@@ -9,6 +9,7 @@ import '../design/or_colors.dart';
 import '../design/or_typography.dart';
 import '../design/or_spacing.dart';
 import '../project/project_error_message.dart';
+import '../support/host_platform.dart';
 import '../project/project_gateway.dart';
 import '../widgets/or_widgets.dart';
 
@@ -91,14 +92,17 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
 
   Future<void> _refresh() async {
     final session = widget.session;
-    if (session == null) {
-      if (mounted) {
-        setState(() => _state = const ProjectWebSurfaceState.stopped());
-      }
-      return;
-    }
     try {
-      final state = await widget.gateway.webSurfaceState(session);
+      final ProjectWebSurfaceState state;
+      if (session == null) {
+        final gateway = widget.gateway;
+        state = gateway is DetachedWebSurfaceGateway
+            ? await (gateway as DetachedWebSurfaceGateway)
+                  .webSurfaceStateDetached()
+            : const ProjectWebSurfaceState.stopped();
+      } else {
+        state = await widget.gateway.webSurfaceState(session);
+      }
       if (!mounted) return;
       setState(() {
         _state = state;
@@ -116,20 +120,37 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
 
   Future<void> _toggle(bool start) async {
     final session = widget.session;
-    if (session == null) return;
     setState(() {
       _busy = true;
       _failure = null;
     });
     try {
       final asked = int.tryParse(_port.text.trim()) ?? _defaultPort;
-      final state = start
-          ? await widget.gateway.startWebSurface(
-              session,
-              host: 'auto',
-              port: asked,
-            )
-          : await widget.gateway.stopWebSurface(session);
+      final gateway = widget.gateway;
+      final ProjectWebSurfaceState state;
+      if (session == null) {
+        if (gateway is! DetachedWebSurfaceGateway) {
+          throw const ProjectGatewayException(
+            'WEB_SURFACE_UNAVAILABLE',
+            'this window cannot serve the remote surface',
+          );
+        }
+        final detached = gateway as DetachedWebSurfaceGateway;
+        state = start
+            ? await detached.startDetachedWebSurface(
+                host: '127.0.0.1',
+                port: asked,
+              )
+            : await detached.stopDetachedWebSurface();
+      } else {
+        state = start
+            ? await widget.gateway.startWebSurface(
+                session,
+                host: '127.0.0.1',
+                port: asked,
+              )
+            : await widget.gateway.stopWebSurface(session);
+      }
       if (!mounted) return;
       setState(() {
         _state = state;
@@ -188,20 +209,14 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
         includeLoopback: false,
         includeLinkLocal: false,
       );
-      int priority(String name) {
-        if (name.startsWith('wg') ||
-            name.startsWith('tun') ||
-            name.startsWith('utun') ||
-            name.startsWith('tailscale')) {
-          return 0;
-        }
-        if (name.startsWith('en') ||
-            name.startsWith('wl') ||
-            name.startsWith('eth')) {
-          return 1;
-        }
-        return 9;
-      }
+      // Only named VPN interfaces are offered as alternate addresses: the
+      // server binds loopback plus those names (never `en*`/`wl*`/`eth*` LAN and
+      // never macOS's system `utun*` tunnels, which are not a user-chosen VPN).
+      // `HostPlatform.isNamedVpnInterfaceName` mirrors the Rust adapters'
+      // classification, so Windows' friendly adapter names ("WireGuard Tunnel",
+      // "Tailscale", "ZeroTier One") are offered too.
+      int priority(String name) =>
+          HostPlatform.isNamedVpnInterfaceName(name) ? 0 : 9;
 
       final rows = <({String label, String address})>[];
       for (final interface in interfaces) {
@@ -228,21 +243,6 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
 
   @override
   Widget build(BuildContext context) {
-    final session = widget.session;
-    if (session == null) {
-      return const OrPanel(
-        key: ValueKey('settings-web-surface'),
-        title: 'Remote (web)',
-        child: Text(
-          'Open a project to serve it to a browser on this network.',
-          key: ValueKey('settings-web-surface-no-project'),
-          style: TextStyle(
-            color: OrColors.textMuted,
-            fontSize: OrType.metadataSize,
-          ),
-        ),
-      );
-    }
     final address = _state.address;
     return OrPanel(
       key: const ValueKey('settings-web-surface'),
@@ -254,8 +254,9 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
           const Text(
             'Serves this project to a browser on another machine. It is the same '
             'project, the same Rust core and the same edits: the page is a second '
-            'view, not a second editor. Listen on every interface so a VPN peer '
-            'can reach it; there is no sign-in.',
+            'view, not a second editor. It listens on 127.0.0.1 (this machine) and '
+            'on named VPN interfaces only; it is never opened to the LAN or the '
+            'internet, and there is no sign-in.',
             style: TextStyle(
               color: OrColors.textSecondary,
               fontSize: OrType.metadataSize,
@@ -272,7 +273,7 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
             child: SwitchListTile(
               key: const ValueKey('settings-web-surface-toggle'),
               contentPadding: EdgeInsets.zero,
-              title: const Text('Serve to the network'),
+              title: const Text('Serve to this machine and VPN'),
               subtitle: Text(
                 _state.running
                     ? 'Listening on port ${_state.port}.'
@@ -328,7 +329,7 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
           if (_addresses.isNotEmpty) ...[
             const SizedBox(height: OrSpacing.x2),
             const Text(
-              'Also reachable on',
+              'Also reachable on (VPN interface)',
               style: TextStyle(
                 color: OrColors.textMuted,
                 fontSize: OrType.tinySize,

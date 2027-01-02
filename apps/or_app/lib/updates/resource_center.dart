@@ -8,7 +8,11 @@ import 'package:path_provider/path_provider.dart';
 
 import '../assistant/assistant_settings.dart';
 import '../support/host_platform.dart';
+import '../support/host_process.dart';
 import 'github_release.dart';
+import 'resource_center_remote_stub.dart'
+    if (dart.library.js_interop) 'resource_center_remote_web.dart'
+    as remote;
 import 'update_installer.dart';
 
 /// What the packaged application actually carries on disk.
@@ -23,6 +27,7 @@ class RuntimeSnapshot {
     bool? whisperEngine,
     bool? whisperProvider,
     this.speechRuntimeDirectory,
+    this.removable = false,
   }) : whisperEngine = whisperEngine ?? speechRuntime,
        whisperProvider = whisperProvider ?? speechRuntime;
 
@@ -41,6 +46,10 @@ class RuntimeSnapshot {
   /// Where the engine was found when it lives in the per-user runtime folder
   /// rather than beside the application binary.
   final String? speechRuntimeDirectory;
+
+  /// Whether the host records a speech-runtime copy this app installed and can
+  /// therefore remove.
+  final bool removable;
 
   bool get speechRuntime => whisperEngine && whisperProvider;
 
@@ -187,6 +196,9 @@ class ResourceCenterService {
   const ResourceCenterService();
 
   Future<RuntimeSnapshot> inspectRuntime() async {
+    if (HostPlatform.current().isWeb) {
+      return _inspectRemoteRuntime();
+    }
     final contents = _bundleContents();
     final runtime = contents == null
         ? File(Platform.resolvedExecutable).parent
@@ -201,6 +213,91 @@ class ResourceCenterService {
       assistantPath: await _findAssistant(),
       extraRuntimeDirectories: [await speechRuntimeDirectory()],
     );
+  }
+
+  Future<RuntimeSnapshot> _inspectRemoteRuntime() async {
+    final json = await remote.fetchRuntimeJson();
+    String? assistantPath;
+    try {
+      assistantPath = _preferredHarnessPath(
+        await remote.fetchAssistantStatusJson(),
+      );
+    } on Object {
+      assistantPath = null;
+    }
+    return _runtimeSnapshotFromJson(json, assistantPath: assistantPath);
+  }
+
+  String? _preferredHarnessPath(Map<String, Object?> status) {
+    final configured = status['preferred_harness_path'];
+    if (configured is String && configured.trim().isNotEmpty) {
+      return configured.trim();
+    }
+    final preferred = status['preferred_harness'] ?? status['selected_harness'];
+    final raw = status['harnesses'];
+    if (raw is! List) return null;
+    String? first;
+    for (final item in raw) {
+      if (item is! Map) continue;
+      if (item['available'] != true) continue;
+      final path = item['path'];
+      if (path is! String || path.trim().isEmpty) continue;
+      if (preferred is String &&
+          preferred.isNotEmpty &&
+          item['kind'] == preferred) {
+        return path.trim();
+      }
+      first ??= path.trim();
+    }
+    return first;
+  }
+
+  RuntimeSnapshot _runtimeSnapshotFromJson(
+    Map<String, Object?> json, {
+    String? assistantPath,
+  }) {
+    bool flag(String key) => json[key] == true;
+    String? optional(String key) {
+      final value = json[key];
+      return value is String && value.trim().isNotEmpty ? value : null;
+    }
+
+    final whisperEngine = flag('whisper_engine');
+    final whisperProvider = flag('whisper_provider');
+    return RuntimeSnapshot(
+      packaged: flag('packaged'),
+      ffmpeg: flag('ffmpeg'),
+      orCli: flag('or_cli'),
+      assistantPath: assistantPath ?? optional('assistant_path'),
+      bundlePath: optional('bundle_path'),
+      speechRuntime: flag('speech_runtime'),
+      whisperEngine: whisperEngine,
+      whisperProvider: whisperProvider,
+      speechRuntimeDirectory: optional('speech_runtime_directory'),
+      removable: flag('removable'),
+    );
+  }
+
+  /// Runs the speech-runtime install through whichever filesystem owns it:
+  /// the browser asks the host; the desktop uses its local copy.
+  Future<void> installSpeechRuntimeForPanel({
+    void Function(int received, int total)? onProgress,
+  }) async {
+    if (HostPlatform.current().isWeb) {
+      await remote.installSpeechRuntimeJson();
+      return;
+    }
+    await installSpeechRuntime(onProgress: onProgress);
+  }
+
+  /// Adds a host folder of speech runtime files on the page, or a chosen local
+  /// folder on the desktop.
+  Future<void> addSpeechRuntimeFilesForPanel(String source) async {
+    if (HostPlatform.current().isWeb) {
+      await remote.addSpeechRuntimeJson(source);
+      return;
+    }
+    await addSpeechRuntimeFiles(Directory(source));
   }
 
   /// The per-user folder that holds a repaired speech runtime, which works for
@@ -251,12 +348,14 @@ class ResourceCenterService {
           'The downloaded speech engine archive had no whisper command.',
         );
       }
-      final target = await speechRuntimeDirectory();
-      await target.create(recursive: true);
-      final installed = <String>[];
-      await _copyDirectory(binary.parent, target, installed: installed);
-      await _recordInstall(target, installed);
-      return target;
+      // Install into a staging folder beside the runtime and swap it in only
+      // after the payload is complete: a lost network or a full disk halfway
+      // through must not leave a half-written `speech-runtime` that looks
+      // installed and cannot start (2026-12-30 clean-machine audit). The await
+      // keeps the extracted archive alive until the copy has finished; the
+      // `finally` below removes it right after.
+      final installed = await _installRuntimeAtomically(binary.parent);
+      return installed;
     } finally {
       try {
         await temporary.delete(recursive: true);
@@ -269,12 +368,80 @@ class ResourceCenterService {
   /// Copies a folder the user picked (an extracted release, or a development
   /// build's `target/release`) into the per-user runtime folder.
   Future<Directory> addSpeechRuntimeFiles(Directory source) async {
+    final host = HostPlatform.current();
+    final binary = await _findFile(
+      source,
+      'whisper-cli${host.executableSuffix}',
+    );
+    if (binary == null) {
+      throw const GithubReleaseException('That folder has no whisper command.');
+    }
+    return _installRuntimeAtomically(binary.parent);
+  }
+
+  /// Builds the runtime in a staging folder beside [speechRuntimeDirectory]
+  /// and swaps it into place only after it is complete.
+  ///
+  /// The staging folder lives in the same parent directory as the target, so
+  /// the final rename stays on one filesystem and is atomic. If the swap fails
+  /// after the old runtime was moved aside, the old runtime is restored and the
+  /// error is rethrown; a failure before the swap leaves the old runtime
+  /// untouched and deletes the staging folder.
+  Future<Directory> _installRuntimeAtomically(Directory source) async {
     final target = await speechRuntimeDirectory();
-    await target.create(recursive: true);
-    final installed = <String>[];
-    await _copyDirectory(source, target, installed: installed);
-    await _recordInstall(target, installed);
-    return target;
+    final parent = target.parent;
+    await parent.create(recursive: true);
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final staging = Directory(
+      '${parent.path}${Platform.pathSeparator}.speech-runtime-staging-$stamp',
+    );
+    final backup = Directory(
+      '${parent.path}${Platform.pathSeparator}.speech-runtime-backup-$stamp',
+    );
+    var swapped = false;
+    Directory? movedAside;
+    try {
+      await staging.create(recursive: true);
+      final installed = <String>[];
+      await _copyDirectory(source, staging, installed: installed);
+      await _recordInstall(staging, installed);
+      final host = HostPlatform.current();
+      final engine = File(
+        '${staging.path}${Platform.pathSeparator}whisper-cli${host.executableSuffix}',
+      );
+      if (!await engine.exists()) {
+        throw const GithubReleaseException(
+          'The speech engine copy had no whisper command.',
+        );
+      }
+      if (await target.exists()) {
+        await target.rename(backup.path);
+        movedAside = backup;
+      }
+      try {
+        await staging.rename(target.path);
+        swapped = true;
+      } on FileSystemException {
+        // Put the previous runtime back so the app keeps what it had.
+        final moved = movedAside;
+        if (moved != null && await moved.exists()) {
+          await moved.rename(target.path).catchError((_) => target);
+          movedAside = null;
+        }
+        rethrow;
+      }
+      return target;
+    } finally {
+      if (!swapped) {
+        if (await staging.exists()) {
+          await staging.delete(recursive: true).catchError((_) => staging);
+        }
+      }
+      final moved = movedAside;
+      if (swapped && moved != null && await moved.exists()) {
+        await moved.delete(recursive: true).catchError((_) => moved);
+      }
+    }
   }
 
   /// Unpacks a pinned archive with the system `tar`.
@@ -286,16 +453,16 @@ class ResourceCenterService {
     Directory target, {
     required bool zip,
   }) async {
-    final result = await Process.run('tar', [
+    final result = await runHostProcess('tar', [
       if (zip) '-xf' else '-xzf',
       archive.path,
       '-C',
       target.path,
     ]);
-    if (result.exitCode != 0) {
+    if (result == null || result.exitCode != 0) {
       throw GithubReleaseException(
         'The speech engine archive could not be unpacked: '
-        '${'${result.stderr}'.trim()}',
+        '${(result?.stderr ?? '').trim()}',
       );
     }
   }
@@ -328,6 +495,13 @@ class ResourceCenterService {
       final relative = path
           .substring(target.path.length)
           .replaceFirst(RegExp(r'^[/\\]'), '');
+      if (_isUnusedSpeechRuntimeFile(name)) {
+        // whisper.cpp ships its test, benchmark and quantise tools in the same
+        // archive. The app runs `whisper-cli`, `or-whisper-provider` and the
+        // shared libraries only (resource_center checks for those two); the
+        // tools are ~7 MB of dead weight (2026-12-28 survey).
+        continue;
+      }
       if (entry is File) {
         await entry.copy(path);
         installed?.add(relative);
@@ -350,6 +524,23 @@ class ResourceCenterService {
         await _copyDirectory(entry, Directory(path), installed: installed);
       }
     }
+  }
+
+  /// Whether a speech-runtime file is a tool the app never runs: whisper.cpp's
+  /// test binaries, benchmarks, quantisers and the standalone `main` CLI.
+  static bool _isUnusedSpeechRuntimeFile(String name) {
+    final lower = name.toLowerCase();
+    if (lower.startsWith('test-')) return true;
+    final stem = lower.endsWith('.exe')
+        ? lower.substring(0, lower.length - 4)
+        : lower;
+    return const {
+      'bench',
+      'main',
+      'whisper-bench',
+      'whisper-quantize',
+      'parakeet-quantize',
+    }.contains(stem);
   }
 
   /// Copies an extracted engine folder into a runtime folder.
@@ -386,6 +577,10 @@ class ResourceCenterService {
   /// (macOS) or a hand-copied one has no record, so the UI must not offer to
   /// remove something it did not write.
   Future<bool> hasSpeechInstallRecord() async {
+    if (HostPlatform.current().isWeb) {
+      final json = await remote.fetchRuntimeJson();
+      return json['removable'] == true;
+    }
     final runtime = await speechRuntimeDirectory();
     return _installManifest(runtime).exists();
   }
@@ -394,6 +589,11 @@ class ResourceCenterService {
   /// hand (copied in by the user) has no manifest, so the caller is told the
   /// app has nothing it can safely remove.
   Future<int> removeSpeechRuntime() async {
+    if (HostPlatform.current().isWeb) {
+      final json = await remote.removeSpeechRuntimeJson();
+      final removed = json['removed'];
+      return removed is num ? removed.toInt() : 0;
+    }
     final runtime = await speechRuntimeDirectory();
     final manifest = _installManifest(runtime);
     if (!await manifest.exists()) {
@@ -462,6 +662,11 @@ class ResourceCenterService {
   /// Lets the user point the assistant at a harness binary they installed
   /// somewhere this machine's `PATH` does not cover.
   Future<String?> chooseHarnessExecutable() async {
+    if (HostPlatform.current().isWeb) {
+      return remote.chooseHostPath(
+        'Enter the full path to the assistant harness on the host:',
+      );
+    }
     final file = await picker.openFile(confirmButtonText: 'Use this harness');
     return file?.path;
   }
@@ -469,11 +674,20 @@ class ResourceCenterService {
   /// Lets the user point the app at a folder of runtime files they already
   /// have, e.g. an extracted Whisper release or a local `target/release`.
   Future<String?> chooseRuntimeDirectory() async {
+    if (HostPlatform.current().isWeb) {
+      return remote.chooseHostPath(
+        'Enter the host folder that contains the speech runtime files:',
+      );
+    }
     return picker.getDirectoryPath(confirmButtonText: 'Use this folder');
   }
 
   /// Persists a chosen harness path, keeping every other assistant preference.
   Future<void> saveHarnessPath(String path) async {
+    if (HostPlatform.current().isWeb) {
+      await remote.saveHostHarnessPath(path);
+      return;
+    }
     // A change to the file, not a replacement of it: the assistant panel writes
     // the same preferences, and this service may have read them a while ago.
     await AssistantSettingsStore().update(
@@ -487,7 +701,7 @@ class ResourceCenterService {
   Future<Directory> downloadDirectory() async {
     final downloads = await getDownloadsDirectory();
     if (downloads != null) return downloads;
-    return getApplicationSupportDirectory();
+    return defaultSupportDirectory();
   }
 
   /// The artifact this host installs for [release].
@@ -497,16 +711,30 @@ class ResourceCenterService {
       isWindows: host.isWindows,
       isMacOS: host.isMacOS,
       isLinux: host.isLinux,
+      isFlatpak: host.isFlatpakSandbox,
       architecture: await hostArchitecture(),
     );
   }
 
   /// Installs a downloaded update, returning what the user still has to do.
-  Future<UpdateInstallResult> installUpdate(File artifact) =>
-      UpdateInstaller().install(artifact);
+  Future<UpdateInstallResult> installUpdate(File artifact) async {
+    if (HostPlatform.current().isWeb) {
+      throw const GithubReleaseException(
+        'Updates are installed by the host application, not from a browser.',
+      );
+    }
+    return UpdateInstaller().install(artifact);
+  }
 
   /// Quits the app so the freshly installed build starts.
-  Future<void> restartForUpdate() => UpdateInstaller().quit();
+  Future<void> restartForUpdate() async {
+    if (HostPlatform.current().isWeb) {
+      throw const GithubReleaseException(
+        'Restart the host application on that computer.',
+      );
+    }
+    return UpdateInstaller().quit();
+  }
 
   /// Downloads and checksums this host's installer, returning the file.
   Future<File> downloadUpdate(
@@ -639,6 +867,10 @@ class ResourceCenterService {
   }
 
   Future<void> _open(String target) async {
+    if (HostPlatform.current().isWeb) {
+      await remote.openExternalUrl(target);
+      return;
+    }
     try {
       await HostPlatform.current().openExternal(target);
     } on ProcessException {
@@ -656,6 +888,7 @@ class ResourceCenterService {
 /// to.
 Future<String> hostArchitecture() async {
   final host = HostPlatform.current();
+  if (host.isWeb) return 'x64';
   if (host.isWindows) {
     final arch =
         host.environment['PROCESSOR_ARCHITECTURE'] ??
@@ -664,15 +897,15 @@ Future<String> hostArchitecture() async {
     return arch.toLowerCase().contains('arm') ? 'arm64' : 'x64';
   }
   try {
-    final result = await Process.run('uname', ['-m']);
-    if (result.exitCode == 0) {
-      final machine = '${result.stdout}'.trim().toLowerCase();
+    final result = await runHostProcess('uname', ['-m']);
+    if (result != null && result.exitCode == 0) {
+      final machine = result.stdout.trim().toLowerCase();
       if (machine.contains('aarch64') || machine.contains('arm64')) {
         return 'arm64';
       }
       if (machine.isNotEmpty) return 'x64';
     }
-  } on ProcessException {
+  } on Object {
     // Fall through to the default.
   }
   return 'x64';

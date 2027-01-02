@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:path_provider/path_provider.dart'
+    show getApplicationSupportDirectory;
 
 /// The one platform seam.
 ///
@@ -23,6 +25,7 @@ class HostPlatform {
     required this.environment,
     required this.executablePath,
     this.isWeb = false,
+    this.flatpakInfoPresent,
   });
 
   /// The host the app is actually running on.
@@ -60,6 +63,35 @@ class HostPlatform {
   /// Whether this is a browser driving a host elsewhere.
   final bool isWeb;
   final Map<String, String> environment;
+
+  /// Whether the `/.flatpak-info` mount is present; null means "read the real
+  /// root" (a test describing a sandboxed host can declare it without one).
+  final bool? flatpakInfoPresent;
+
+  /// Whether the running process is inside a Flatpak sandbox.
+  ///
+  /// Flatpak sets `FLATPAK_ID` and mounts `/.flatpak-info`. Either fact is
+  /// enough: some launchers clear the variable while the mount stays, and
+  /// `flatpak run --env` can add the variable without changing the sandbox.
+  bool get isFlatpakSandbox => flatpakSandboxEvidence(
+    environment['FLATPAK_ID'],
+    flatpakInfoPresent ?? _flatpakInfoMounted(),
+  );
+
+  bool _flatpakInfoMounted() {
+    if (isWeb || !isLinux) return false;
+    try {
+      return File('/.flatpak-info').existsSync();
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  /// Pure form of [isFlatpakSandbox] so tests can feed both facts.
+  static bool flatpakSandboxEvidence(
+    String? flatpakId,
+    bool flatpakInfoPresent,
+  ) => (flatpakId != null && flatpakId.trim().isNotEmpty) || flatpakInfoPresent;
 
   /// The running application binary, used to find the runtime staged beside it.
   final String executablePath;
@@ -103,23 +135,100 @@ class HostPlatform {
   /// folder the editing core reads without either side guessing.
   String get appDataDirectory {
     final home = homeDirectory;
+    // `OR_DATA_ROOT` names the folder itself on every host (the same rule the
+    // Rust `app_data_root()` applies through `or_platform::host()`), so an
+    // isolated run on Linux no longer writes into the real data root.
+    if (!isWeb) {
+      final override = environment['OR_DATA_ROOT'];
+      if (override != null && override.isNotEmpty) return override;
+    }
     if (isWindows) {
+      // One Windows data root, the same folder the Rust `or_os_adapter_winx86`
+      // resolves: `%LOCALAPPDATA%\io.github.huou07.orApp` (never `%APPDATA%`
+      // Roaming, where a 574 MB model would sync with OneDrive).
       final local = environment['LOCALAPPDATA'];
-      if (local != null && local.isNotEmpty) {
-        return join(local, 'Opencut Reinforced');
-      }
-      return home.isEmpty
-          ? ''
-          : join(home, 'AppData', 'Local', 'Opencut Reinforced');
+      final root = local != null && local.isNotEmpty
+          ? local
+          : (home.isEmpty ? '' : join(home, 'AppData', 'Local'));
+      return root.isEmpty ? '' : join(root, 'io.github.huou07.orApp');
     }
     if (isMacOS) {
+      // One macOS data root for every surface: the bundle-id folder that
+      // `getApplicationSupportDirectory()` answers to and the Rust
+      // `or_os_adapter_mac_arm` adapter resolves (`io.github.huou07.orApp`).
       if (home.isEmpty) return '';
-      return join(home, 'Library', 'Application Support', 'Opencut Reinforced');
+      return join(
+        home,
+        'Library',
+        'Application Support',
+        'io.github.huou07.orApp',
+      );
     }
     final data = environment['XDG_DATA_HOME'];
     final root = data != null && data.isNotEmpty
         ? data
         : (home.isEmpty ? '' : join(home, '.local', 'share'));
+    return root.isEmpty ? '' : join(root, 'opencut-reinforced');
+  }
+
+  /// The one application-support folder the UI's state lives in.
+  ///
+  /// The same folder the Rust bridge's `app_support_root()` resolves, so the
+  /// desktop UI, the embedded web surface and the assistant all read and write
+  /// one tree:
+  /// - macOS: `~/Library/Application Support/io.github.huou07.orApp`;
+  /// - Linux: `$XDG_DATA_HOME/io.github.huou07.or_app` (the id the GTK runner
+  ///   publishes through `APPLICATION_ID`, which `path_provider` uses too);
+  /// - `OR_DATA_ROOT` names the folder itself on every host (an isolated run
+  ///   never touches the real data root).
+  ///
+  /// Windows resolves the same single `%LOCALAPPDATA%\io.github.huou07.orApp`
+  /// folder as `appDataDirectory` (no fallback to `path_provider`, whose answer
+  /// is `%APPDATA%\<company>\<app>` — a second root).
+  String get appSupportDirectory {
+    final override = environment['OR_DATA_ROOT'];
+    if (override != null && override.isNotEmpty) return override;
+    if (isMacOS) return appDataDirectory;
+    if (isWindows) return appDataDirectory;
+    if (isLinux) {
+      final data = environment['XDG_DATA_HOME'];
+      final root = data != null && data.isNotEmpty
+          ? data
+          : (homeDirectory.isEmpty
+                ? ''
+                : join(homeDirectory, '.local', 'share'));
+      return root.isEmpty ? '' : join(root, 'io.github.huou07.or_app');
+    }
+    return '';
+  }
+
+  /// The one cache folder the app owns, distinct from a build cache.
+  ///
+  /// macOS uses `~/Library/Caches/Opencut-Reinforced` (`OR_CACHE_ROOT` names the
+  /// folder itself); Linux keeps `$XDG_CACHE_HOME/opencut-reinforced`.
+  String get appCacheDirectory {
+    final home = homeDirectory;
+    // `OR_CACHE_ROOT` names the folder itself on every host (same rule as the
+    // Rust `app_cache_root()` contract).
+    if (!isWeb) {
+      final override = environment['OR_CACHE_ROOT'];
+      if (override != null && override.isNotEmpty) return override;
+    }
+    if (isMacOS) {
+      if (home.isEmpty) return '';
+      return join(home, 'Library', 'Caches', 'Opencut-Reinforced');
+    }
+    if (isWindows) {
+      final local = environment['LOCALAPPDATA'];
+      final root = local != null && local.isNotEmpty
+          ? local
+          : (home.isEmpty ? '' : join(home, 'AppData', 'Local'));
+      return root.isEmpty ? '' : join(root, 'Opencut-Reinforced');
+    }
+    final data = environment['XDG_CACHE_HOME'];
+    final root = data != null && data.isNotEmpty
+        ? data
+        : (home.isEmpty ? '' : join(home, '.cache'));
     return root.isEmpty ? '' : join(root, 'opencut-reinforced');
   }
 
@@ -258,6 +367,9 @@ class HostPlatform {
 
   /// Opens a file, folder or HTTPS link with the host's default handler.
   Future<void> openExternal(String target) async {
+    if (isWeb) {
+      throw UnsupportedError('the browser opens links itself');
+    }
     final (:program, :arguments) = openCommandFor(target);
     final result = await Process.run(program, arguments);
     if (result.exitCode != 0) {
@@ -295,6 +407,9 @@ class HostPlatform {
   /// itself, macOS selects it in Finder, and the freedesktop hosts can only open
   /// the containing folder, which is why the caller keeps a clipboard fallback.
   Future<void> revealFile(String path) async {
+    if (isWeb) {
+      throw UnsupportedError('a browser cannot reveal host files');
+    }
     if (isWindows) {
       // explorer.exe reports 1 even when it opened the window.
       await Process.run('explorer.exe', ['/select,$path']);
@@ -332,4 +447,55 @@ class HostPlatform {
     final dot = name.lastIndexOf('.');
     return dot > 0;
   }
+
+  /// Whether [name] is a user-chosen VPN/tunnel interface name on this host.
+  ///
+  /// Mirrors the Rust adapters' classification (`or_os_adapter_*::probe`):
+  /// Linux/macOS name their tunnels `wg*`/`tun*`/`tailscale*`/`zt*`/`ipsec*`
+  /// (macOS never counts a system `utun*`); Windows publishes friendly adapter
+  /// names such as "WireGuard Tunnel", "Tailscale" or "ZeroTier One". Only
+  /// these names may offer an alternate address in the Remote (web) panel —
+  /// never a LAN card (`en*`, `wl*`, `eth*`, "Ethernet", "Wi-Fi").
+  static bool isNamedVpnInterfaceName(String name) {
+    final lower = name.toLowerCase();
+    if (lower.startsWith('wg') ||
+        lower.startsWith('tun') ||
+        lower.startsWith('tailscale') ||
+        lower.startsWith('zt') ||
+        lower.startsWith('ipsec')) {
+      return true;
+    }
+    for (final needle in const [
+      'wireguard',
+      'wintun',
+      'tailscale',
+      'zerotier',
+      'openvpn',
+      'ipsec',
+      'mullvad',
+      'proton',
+      'nebula',
+      'tunnel',
+      'vpn',
+    ]) {
+      if (lower.contains(needle)) return true;
+    }
+    return false;
+  }
+}
+
+/// The default application-support directory a store uses when the caller did
+/// not inject one.
+///
+/// Every screen and service used to default to Flutter's
+/// `getApplicationSupportDirectory()` directly, which reads the platform's own
+/// notion of the app id (the GTK `APPLICATION_ID` for a registered GApplication,
+/// the executable name for a plain window or a headless run) and cannot see
+/// `OR_DATA_ROOT`. Going through [HostPlatform.appSupportDirectory] keeps one
+/// root for the UI and the Rust bridge on every host, honours `OR_DATA_ROOT`
+/// for an isolated run, and leaves Windows on Flutter's lookup.
+Future<Directory> defaultSupportDirectory() async {
+  final directory = HostPlatform.current().appSupportDirectory;
+  if (directory.isNotEmpty) return Directory(directory);
+  return getApplicationSupportDirectory();
 }

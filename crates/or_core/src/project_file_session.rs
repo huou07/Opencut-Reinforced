@@ -3,9 +3,9 @@ use crate::project_storage::{DESTINATION_OUTLAST, DESTINATION_OUTLAST_BACKOFF};
 use crate::{
     ApplicationRequest, ApplicationResponse, CommandEnvelope, CommandResult, MediaCredit, MediaId,
     MediaImportError, MediaItem, MediaMetadataValidationError, OperationError, OperationErrorCode,
-    ProjectDocument, ProjectSession, ProjectStorageError, RecoveryInspection,
+    ProjectDocument, ProjectRevision, ProjectSession, ProjectStorageError, RecoveryInspection,
     discard_project_recovery, inspect_project_recovery, load_project_file, prepare_media_import,
-    save_project_file_atomic, write_recovery_checkpoint,
+    save_project_file_atomic,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -14,6 +14,25 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+
+/// The newest `recovered-r*` copies autosave keeps per project.
+///
+/// A salvage copy is written when the canonical file moved under a dirty
+/// session (another writer saved it). Each copy is a full project file, up to
+/// 64 MB, and nothing used to remove them: 2,446 copies (15 GB) had piled up
+/// beside three projects in `~/OR Projects` by 2026-12-27. The newest copies
+/// are kept — the latest salvage is the one a person can act on — and only
+/// older copies of this project's stem are pruned.
+const MAX_SALVAGE_COPIES: usize = 5;
+
+/// What the last salvage copy holds, so a repeated autosave tick does not write
+/// the same document again.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct SalvageMark {
+    path: PathBuf,
+    revision: crate::ProjectRevision,
+    user_content_digest: String,
+}
 
 /// Stable failure categories for file-backed project session operations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -152,10 +171,95 @@ impl ProjectFileSessionErrorCode {
 pub struct ProjectFileSession {
     project_path: PathBuf,
     last_saved_project: ProjectDocument,
-    last_autosaved_project: Option<ProjectDocument>,
+    last_autosaved_project: Option<AutosaveMark>,
     /// The salvage copy autosave wrote when the base had moved (`recovered-r<rev>`).
     last_salvage_copy: Option<PathBuf>,
+    /// What that salvage copy holds. Autosave is a 30 s timer and every edit
+    /// schedules another tick; while the base stays moved, each tick used to
+    /// write another full `recovered-r*` copy even when no edit had happened
+    /// since the last one — that is how 2,446 copies were produced. When the
+    /// live document's identity and digest still match the mark, the same copy
+    /// is already on disk and nothing is written.
+    last_salvage_mark: Option<SalvageMark>,
+    /// The last `status_snapshot` answer and the file stamps it was computed
+    /// from. `project.summary` runs on every `describe()` — the desktop viewer's
+    /// 16 ms tick asks for one, and the shell reads one per refresh — and it
+    /// used to read and decode the canonical `.orproj` twice and the recovery
+    /// sidecar once per call (a 13 MB project: ~35 ms with the host lock held,
+    /// so commands queued behind it for hundreds of milliseconds; measured
+    /// 2026-12-29). Re-reading only when a file's stamp moved keeps the answer
+    /// exact without the I/O.
+    status_cache: Option<StatusCache>,
     session: ProjectSession,
+}
+
+/// The cached half of `ProjectStatusSnapshot` plus the file stamps it came from.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct StatusCache {
+    canonical: Option<FileStamp>,
+    sidecar: Option<FileStamp>,
+    disk_revision: Option<u64>,
+    recovery_status: String,
+}
+
+/// A cheap (stat-only) identity for a file: changes when the file is replaced
+/// or rewritten. `None` when the file does not exist.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct FileStamp {
+    len: u64,
+    modified_ns: u128,
+    inode: u64,
+    changed_ns: i128,
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let metadata = std::fs::metadata(path).ok()?;
+    let modified_ns = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let (inode, changed_ns) = or_platform::host().file_change_identity(&metadata);
+    Some(FileStamp {
+        len: metadata.len(),
+        modified_ns,
+        inode,
+        changed_ns,
+    })
+}
+
+/// What the last autosave checkpoint of this session wrote, by content digest
+/// and revision.
+///
+/// A digest instead of a cloned `ProjectDocument`: keeping the last checkpointed
+/// document as a full clone cost tens of MB per project and was replaced on
+/// every edit; the digest (64 hex chars) answers the same two questions — "is
+/// the live document still exactly what the checkpoint holds?" and "is the
+/// sidecar on disk this session's checkpoint?" — without the copy.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct AutosaveMark {
+    revision: ProjectRevision,
+    digest: String,
+}
+
+impl AutosaveMark {
+    fn of(document: &ProjectDocument) -> Option<Self> {
+        document.user_content_digest().ok().map(|digest| Self {
+            revision: document.revision(),
+            digest,
+        })
+    }
+
+    /// Whether `document` is the document this mark was taken from: same
+    /// revision and same user-visible content (what `holds_same_content`
+    /// compares, plus the revision counter).
+    fn matches(&self, document: &ProjectDocument) -> bool {
+        document.revision() == self.revision
+            && document
+                .user_content_digest()
+                .is_ok_and(|digest| digest == self.digest)
+    }
 }
 
 impl ProjectFileSession {
@@ -175,6 +279,8 @@ impl ProjectFileSession {
             last_saved_project: project.clone(),
             last_autosaved_project: None,
             last_salvage_copy: None,
+            last_salvage_mark: None,
+            status_cache: None,
             session: ProjectSession::open(project),
         })
     }
@@ -199,6 +305,8 @@ impl ProjectFileSession {
             last_saved_project: disk_project,
             last_autosaved_project: None,
             last_salvage_copy: None,
+            last_salvage_mark: None,
+            status_cache: None,
             session: ProjectSession::open(live_project),
         })
     }
@@ -245,28 +353,69 @@ impl ProjectFileSession {
     }
 
     pub fn autosave_checkpoint(&mut self) -> Result<bool, ProjectFileSessionError> {
-        let current_project = self.session.project().clone();
-        let inspection = inspect_project_recovery(&self.project_path)
-            .map_err(|error| recovery_error(&error.to_string()))?;
-
-        if holds_same_content(&current_project, &self.last_saved_project) {
-            if let (Some(autosaved), RecoveryInspection::Candidate(candidate)) =
-                (&self.last_autosaved_project, &inspection)
-                && candidate.recovery_project() == autosaved
-            {
-                discard_project_recovery(&self.project_path)
+        if holds_same_content(self.session.project(), &self.last_saved_project) {
+            if self.last_autosaved_project.is_some() {
+                let inspection = inspect_project_recovery(&self.project_path)
                     .map_err(|error| recovery_error(&error.to_string()))?;
+                if let (Some(autosaved), RecoveryInspection::Candidate(candidate)) =
+                    (&self.last_autosaved_project, &inspection)
+                    && autosaved.matches(candidate.recovery_project())
+                {
+                    discard_project_recovery(&self.project_path)
+                        .map_err(|error| recovery_error(&error.to_string()))?;
+                }
             }
             self.last_autosaved_project = None;
             return Ok(false);
         }
 
-        match inspection {
+        // Nothing has changed since the last checkpoint: the sidecar already
+        // holds exactly this document, so reading the canonical, inspecting the
+        // sidecar and re-encoding 13 MB would be pure work. The desktop shell
+        // schedules a checkpoint after every refresh while the project is
+        // dirty, so without this a burst of edits re-wrote the same checkpoint
+        // over and over under the host lock (measured 2026-12-29: ~500 ms per
+        // call and ~20 MB RSS per edit). A deep content compare is cheap and
+        // needs no disk I/O.
+        if let Some(autosaved) = &self.last_autosaved_project
+            && self.session.project().revision() == autosaved.revision
+            && self
+                .session
+                .project()
+                .user_content_digest()
+                .is_ok_and(|digest| digest == autosaved.digest)
+        {
+            return Ok(false);
+        }
+
+        // One read+decode of the canonical and one of the sidecar serve both
+        // the decision and the write. Cloning the live document (up to 13 MB)
+        // and reading+decoding the canonical twice per checkpoint was what made
+        // a rename cost 650–870 ms of blocked host lock and grew RSS by hundreds
+        // of MB.
+        let disk_project = match load_project_file(&self.project_path) {
+            Ok(project) => project,
+            Err(ProjectStorageError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(recovery_error(
+                    "an unrelated recovery checkpoint needs explicit attention",
+                ));
+            }
+            Err(error) => return Err(storage_error(error)),
+        };
+        let inspection =
+            crate::project_recovery::inspect_recovery_against(&disk_project, &self.project_path)
+                .map_err(|error| recovery_error(&error.to_string()))?;
+
+        match &inspection {
             RecoveryInspection::None | RecoveryInspection::Stale(_) => {}
             RecoveryInspection::Candidate(candidate)
-                if candidate.recovery_project() == &current_project
-                    || self.last_autosaved_project.as_ref()
-                        == Some(candidate.recovery_project()) => {}
+                if candidate.recovery_project() == self.session.project()
+                    || self
+                        .last_autosaved_project
+                        .as_ref()
+                        .is_some_and(|autosaved| {
+                            autosaved.matches(candidate.recovery_project())
+                        }) => {}
             RecoveryInspection::Candidate(_) | RecoveryInspection::Conflict { .. } => {
                 return Err(recovery_error(
                     "an unrelated recovery checkpoint needs explicit attention",
@@ -274,32 +423,63 @@ impl ProjectFileSession {
             }
         }
 
-        match write_recovery_checkpoint(
+        match crate::project_recovery::write_recovery_checkpoint_against(
             &self.project_path,
+            &disk_project,
             &self.last_saved_project,
-            &current_project,
+            self.session.project(),
         ) {
             Ok(()) => {
-                self.last_autosaved_project = Some(current_project);
+                self.last_autosaved_project = AutosaveMark::of(self.session.project());
                 Ok(true)
             }
             // The base moved under us (another owner saved). A checkpoint cannot
             // be applied over somebody else's save, but the unsaved work must not
             // vanish: write it beside the canonical file as a salvage copy instead.
             // Recovery never depends on the save base.
-            Err(crate::ProjectRecoveryError::DiskBaseMismatch) => {
-                let stamp = utc_stamp();
-                let salvage = sibling_copy_path(
-                    &self.project_path,
-                    &format!("recovered-r{}", current_project.revision().value()),
-                    &stamp,
-                );
-                save_project_file_atomic(&salvage, &current_project).map_err(storage_error)?;
-                self.last_salvage_copy = Some(salvage);
-                Ok(true)
-            }
+            Err(crate::ProjectRecoveryError::DiskBaseMismatch) => self.write_salvage_copy(),
             Err(error) => Err(recovery_error(&error.to_string())),
         }
+    }
+
+    /// Writes a salvage copy of the live document beside the canonical file.
+    ///
+    /// A salvage is written when the canonical moved under a dirty session, so
+    /// the save base is stale until the user resolves the conflict. While that
+    /// state lasts, autosave keeps ticking (every 30 s, and after every edit);
+    /// a tick that finds the live document is the one the previous salvage
+    /// already holds writes nothing. That deduplication is what stops the flood
+    /// of `recovered-r*` copies (2,446 files / 15 GB on this host).
+    fn write_salvage_copy(&mut self) -> Result<bool, ProjectFileSessionError> {
+        let (revision, digest) = {
+            let current = self.session.project();
+            let digest = current
+                .user_content_digest()
+                .map_err(|error| recovery_error(&error.to_string()))?;
+            (current.revision(), digest)
+        };
+        if let Some(mark) = &self.last_salvage_mark
+            && mark.revision == revision
+            && mark.user_content_digest == digest
+            && mark.path.exists()
+        {
+            return Ok(true);
+        }
+        let stamp = utc_stamp();
+        let salvage = sibling_copy_path(
+            &self.project_path,
+            &format!("recovered-r{}", revision.value()),
+            &stamp,
+        );
+        save_project_file_atomic(&salvage, self.session.project()).map_err(storage_error)?;
+        self.last_salvage_copy = Some(salvage.clone());
+        self.last_salvage_mark = Some(SalvageMark {
+            path: salvage.clone(),
+            revision,
+            user_content_digest: digest,
+        });
+        prune_salvage_copies(&self.project_path, &salvage);
+        Ok(true)
     }
 
     /// Removes this session's recovery snapshot when the user explicitly discards its edits.
@@ -333,7 +513,7 @@ impl ProjectFileSession {
             && let RecoveryInspection::Candidate(candidate) =
                 inspect_project_recovery(&self.project_path)
                     .map_err(|error| recovery_error(&error.to_string()))?
-            && candidate.recovery_project() == autosaved
+            && autosaved.matches(candidate.recovery_project())
         {
             discard_project_recovery(&self.project_path)
                 .map_err(|error| recovery_error(&error.to_string()))?;
@@ -573,8 +753,12 @@ impl ProjectFileSession {
             RecoveryInspection::None | RecoveryInspection::Stale(_) => {}
             RecoveryInspection::Candidate(candidate)
                 if candidate.recovery_project() == &current_project
-                    || self.last_autosaved_project.as_ref()
-                        == Some(candidate.recovery_project()) => {}
+                    || self
+                        .last_autosaved_project
+                        .as_ref()
+                        .is_some_and(|autosaved| {
+                            autosaved.matches(candidate.recovery_project())
+                        }) => {}
             RecoveryInspection::Candidate(_) | RecoveryInspection::Conflict { .. } => {
                 return Err(recovery_error(
                     "a recovery checkpoint needs explicit attention",
@@ -598,12 +782,52 @@ impl ProjectFileSession {
 
     /// Small status snapshot for the summary: disk revision, whether a recovery
     /// candidate or salvage copy exists, and the saved-base revision.
-    pub fn status_snapshot(&self) -> ProjectStatusSnapshot {
-        let disk_revision = self.disk_revision().ok();
-        let recovery_status = match inspect_project_recovery(&self.project_path) {
-            Ok(RecoveryInspection::Candidate(_)) => "candidate",
-            Ok(RecoveryInspection::Conflict { .. }) => "conflict",
-            Ok(RecoveryInspection::Stale(_) | RecoveryInspection::None) | Err(_) => "none",
+    ///
+    /// The disk half is cached by the canonical and sidecar file stamps: a
+    /// `project.summary` that reads two full `.orproj` decodes and a sidecar
+    /// decode per call is what made every summary (and the 16 ms preview tick
+    /// that asks for one) hold the host lock for tens of milliseconds. A file
+    /// the session wrote itself moves the stamp, so the next call re-reads it.
+    pub fn status_snapshot(&mut self) -> ProjectStatusSnapshot {
+        let canonical = file_stamp(&self.project_path);
+        let sidecar = crate::project_recovery::recovery_sidecar_path(&self.project_path)
+            .ok()
+            .and_then(|path| file_stamp(&path));
+        let cached = self
+            .status_cache
+            .as_ref()
+            .filter(|cache| cache.canonical == canonical && cache.sidecar == sidecar);
+        let (disk_revision, recovery_status) = match cached {
+            Some(cache) => (cache.disk_revision, cache.recovery_status.clone()),
+            None => {
+                // One read of the canonical serves both answers: `disk_revision`
+                // and the recovery classification used to decode the file twice
+                // (once each) every time the cache missed.
+                let disk_document = match canonical {
+                    Some(_) => load_project_file(&self.project_path).ok(),
+                    None => None,
+                };
+                let disk_revision = disk_document.as_ref().map(|doc| doc.revision().value());
+                let inspection = match &disk_document {
+                    Some(document) => crate::project_recovery::inspect_recovery_against(
+                        document,
+                        &self.project_path,
+                    ),
+                    None => inspect_project_recovery(&self.project_path),
+                };
+                let recovery_status = match inspection {
+                    Ok(RecoveryInspection::Candidate(_)) => "candidate",
+                    Ok(RecoveryInspection::Conflict { .. }) => "conflict",
+                    Ok(RecoveryInspection::Stale(_) | RecoveryInspection::None) | Err(_) => "none",
+                };
+                self.status_cache = Some(StatusCache {
+                    canonical,
+                    sidecar,
+                    disk_revision,
+                    recovery_status: recovery_status.to_owned(),
+                });
+                (disk_revision, recovery_status.to_owned())
+            }
         };
         let salvage_available = self
             .last_salvage_copy
@@ -612,7 +836,7 @@ impl ProjectFileSession {
         ProjectStatusSnapshot {
             saved_revision: self.last_saved_project.revision().value(),
             disk_revision,
-            recovery_status: recovery_status.to_owned(),
+            recovery_status,
             salvage_available,
         }
     }
@@ -721,16 +945,16 @@ impl ProjectFileSession {
     /// or one for another lineage, is not this save's to delete. A failed
     /// cleanup leaves the save successful and the checkpoint in place, where the
     /// next open reports it as stale and the person can discard it deliberately.
-    fn discard_superseded_checkpoint(&self, autosaved: &ProjectDocument) {
+    fn discard_superseded_checkpoint(&self, autosaved: &AutosaveMark) {
         let is_this_session = match inspect_project_recovery(&self.project_path) {
             // After the save the canonical file is at or past the snapshot, so
             // this session's own checkpoint reads back as stale.
             Ok(RecoveryInspection::Stale(metadata)) => {
-                metadata.project_id == autosaved.id()
-                    && metadata.recovery_revision == autosaved.revision()
+                metadata.project_id == self.last_saved_project.id()
+                    && metadata.recovery_revision == autosaved.revision
             }
             Ok(RecoveryInspection::Candidate(candidate)) => {
-                candidate.recovery_project() == autosaved
+                autosaved.matches(candidate.recovery_project())
             }
             Ok(RecoveryInspection::None | RecoveryInspection::Conflict { .. }) | Err(_) => false,
         };
@@ -871,6 +1095,55 @@ fn sibling_copy_path(project_path: &Path, kind: &str, stamp: &str) -> PathBuf {
     parent.join(format!("{stem}.{kind}-{stamp}.orproj"))
 }
 
+/// Trims this project's older autosave salvage copies down to [`MAX_SALVAGE_COPIES`].
+///
+/// Only files named `<stem>.recovered-r<digits>-<16-char stamp>.orproj` for
+/// this exact project stem are considered: another project beside it, an
+/// explicit resolution copy (`before-overwrite-*`, `salvaged-*`) or the
+/// canonical file itself is never touched. The newest copies by stamp are kept,
+/// and `keep` (the one just written) can never be removed. Best-effort: a copy
+/// that cannot be removed stays, and the write that called this succeeded.
+fn prune_salvage_copies(project_path: &Path, keep: &Path) {
+    let parent = project_path.parent().unwrap_or_else(|| Path::new("."));
+    let Some(stem) = project_path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+    else {
+        return;
+    };
+    let prefix = format!("{stem}.recovered-r");
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
+    let mut copies: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let rest = name.strip_prefix(&prefix)?.strip_suffix(".orproj")?;
+            let (revision, stamp) = rest.split_once('-')?;
+            // The stamp shape the writer produces: YYYYMMDDTHHMMSSZ.
+            if revision.is_empty()
+                || !revision.bytes().all(|byte| byte.is_ascii_digit())
+                || stamp.len() != 16
+                || !stamp.as_bytes()[..8].iter().all(u8::is_ascii_digit)
+            {
+                return None;
+            }
+            Some((format!("{stamp}-{revision:0>20}"), entry.path()))
+        })
+        .collect();
+    if copies.len() <= MAX_SALVAGE_COPIES {
+        return;
+    }
+    copies.sort_by(|left, right| right.0.cmp(&left.0));
+    for (_, path) in copies.into_iter().skip(MAX_SALVAGE_COPIES) {
+        if path == keep {
+            continue;
+        }
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -885,10 +1158,36 @@ mod tests {
 
     const PROJECT_ID: &str = "01234567-89ab-4def-8123-456789abcdef";
 
+    /// Install this host's adapter once per test binary so
+    /// `or_platform::host().file_change_identity` is the real one (the portable
+    /// fallback returns `(0, 0)`, which makes the file-stamp cache blind to an
+    /// atomic replace whose size and mtime tick happen to match — the
+    /// `the_cached_status_snapshot_is_invalidated_when_the_files_change` lane
+    /// failed on a runner whose two writes landed in the same timestamp tick).
+    fn use_host_adapter() {
+        use std::sync::Once;
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            {
+                let _ = or_os_adapter_deb_x86::install_host();
+            }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            {
+                let _ = or_os_adapter_mac_arm::install_host();
+            }
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            {
+                let _ = or_os_adapter_winx86::install_host();
+            }
+        });
+    }
+
     struct TestDirectory(PathBuf);
 
     impl TestDirectory {
         fn new() -> Self {
+            use_host_adapter();
             let path = std::env::temp_dir().join(format!("or-core-session-{}", Uuid::new_v4()));
             fs::create_dir(&path).unwrap();
             Self(path)
@@ -1568,6 +1867,55 @@ mod tests {
         assert_eq!(result.salvage_available, Some(false));
     }
 
+    /// The status a summary reports stays exact when the cached answer is
+    /// reused: a canonical file another writer replaced and a recovery sidecar
+    /// that appeared both move the file stamp, so the next summary re-reads.
+    #[test]
+    fn the_cached_status_snapshot_is_invalidated_when_the_files_change() {
+        let directory = TestDirectory::new();
+        let path = directory.project_path();
+        let base = document("A", 4);
+        save_project_file_atomic(&path, &base).unwrap();
+        let mut session = ProjectFileSession::open(&path).unwrap();
+        let summary = |session: &mut ProjectFileSession| {
+            let request = ApplicationRequest::Query(QueryEnvelope {
+                query_id: "project.summary".to_owned(),
+                schema_version: 1,
+                project_id: session.session().project_id(),
+                project_instance_id: session.session().project_instance_id(),
+                arguments: json!({}),
+            });
+            let ApplicationResponse::Query(result) = session.handle_application_request(request)
+            else {
+                panic!("expected a summary query result");
+            };
+            (
+                result.disk_revision,
+                result.recovery_status.as_deref().map(str::to_owned),
+            )
+        };
+        assert_eq!(summary(&mut session), (Some(4), Some("none".to_owned())));
+        // A second identical summary hits the cache and still answers the same.
+        assert_eq!(summary(&mut session), (Some(4), Some("none".to_owned())));
+
+        // Another writer saves a newer revision: the canonical stamp moves.
+        save_project_file_atomic(&path, &document("A", 5)).unwrap();
+        assert_eq!(summary(&mut session), (Some(5), Some("none".to_owned())));
+
+        // A recovery sidecar appears: the sidecar stamp moves.
+        let recovery = document("Edited A", 6);
+        write_recovery_checkpoint(&path, &document("A", 5), &recovery).unwrap();
+        assert_eq!(
+            summary(&mut session),
+            (Some(5), Some("candidate".to_owned()))
+        );
+
+        // Removing it again returns to no recovery.
+        std::fs::remove_file(crate::project_recovery::recovery_sidecar_path(&path).unwrap())
+            .unwrap();
+        assert_eq!(summary(&mut session), (Some(5), Some("none".to_owned())));
+    }
+
     /// Reproduces the 2026-12-21 production incident: two owners of the same
     /// path — the desktop host and the web surface — each hold their own saved
     /// base; one saves, and from then on the other's save is refused forever.
@@ -1849,5 +2197,92 @@ mod tests {
         );
         assert!(outcome.is_err());
         assert_eq!(attempts, 1, "only a busy destination is worth waiting for");
+    }
+
+    fn salvage_paths(directory: &TestDirectory) -> Vec<PathBuf> {
+        let mut paths: Vec<PathBuf> = fs::read_dir(&directory.0)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("sample.recovered-r"))
+            })
+            .collect();
+        paths.sort();
+        paths
+    }
+
+    #[test]
+    fn repeated_autosave_after_base_moved_writes_one_salvage_copy() {
+        // 2026-12-24..27: while the canonical file kept moving under a dirty
+        // session every 30 s autosave tick wrote another full `recovered-r*`
+        // copy even when no edit had happened since — 2,446 files, 15 GB.
+        let directory = TestDirectory::new();
+        let path = directory.project_path();
+        save_project_file_atomic(&path, &document("A", 4)).unwrap();
+        let mut session = ProjectFileSession::open(&path).unwrap();
+        session.handle_application_request(rename(session.session(), "Local edit"));
+        let external = document("External edit", 4);
+        save_project_file_atomic(&path, &external).unwrap();
+
+        assert!(session.autosave_checkpoint().unwrap());
+        assert_eq!(salvage_paths(&directory).len(), 1);
+        // Two more ticks with no edit in between must not write again.
+        assert!(session.autosave_checkpoint().unwrap());
+        assert!(session.autosave_checkpoint().unwrap());
+        assert_eq!(
+            salvage_paths(&directory).len(),
+            1,
+            "an unchanged live document must not write another salvage copy"
+        );
+
+        // A further edit is new content, so it gets its own salvage.
+        session.handle_application_request(rename(session.session(), "Second edit"));
+        assert!(session.autosave_checkpoint().unwrap());
+        assert_eq!(salvage_paths(&directory).len(), 2);
+        assert!(session.autosave_checkpoint().unwrap());
+        assert_eq!(salvage_paths(&directory).len(), 2);
+    }
+
+    #[test]
+    fn salvage_copies_are_pruned_to_the_newest_quota_without_touching_others() {
+        let directory = TestDirectory::new();
+        let path = directory.project_path();
+        save_project_file_atomic(&path, &document("A", 4)).unwrap();
+        let mut session = ProjectFileSession::open(&path).unwrap();
+        let external = document("External edit", 4);
+        save_project_file_atomic(&path, &external).unwrap();
+
+        // Neighbours this pruning must never touch: another project's salvage
+        // and an explicit resolution copy of this one.
+        let other = directory
+            .0
+            .join("other.recovered-r5-20261224T000000Z.orproj");
+        let explicit = directory
+            .0
+            .join("sample.before-overwrite-20261224T000000Z.orproj");
+        fs::write(&other, b"other project").unwrap();
+        fs::write(&explicit, b"explicit copy").unwrap();
+
+        for step in 0..(MAX_SALVAGE_COPIES + 3) {
+            session.handle_application_request(rename(session.session(), &format!("Edit {step}")));
+            assert!(session.autosave_checkpoint().unwrap());
+        }
+        let salvages = salvage_paths(&directory);
+        assert_eq!(salvages.len(), MAX_SALVAGE_COPIES);
+        // The newest live document is the one the last salvage holds.
+        let newest = load_project_file(session.last_salvage_copy().unwrap()).unwrap();
+        assert_eq!(newest.name(), format!("Edit {}", MAX_SALVAGE_COPIES + 2));
+        assert!(session.last_salvage_copy().unwrap().exists());
+        assert!(
+            other.exists(),
+            "another project's salvage is not this project's to prune"
+        );
+        assert!(
+            explicit.exists(),
+            "an explicit resolution copy is not an autosave salvage"
+        );
     }
 }

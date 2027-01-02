@@ -61,17 +61,69 @@ impl std::fmt::Display for BeatError {
 
 impl std::error::Error for BeatError {}
 
-fn sessions() -> &'static Mutex<HashMap<PathBuf, Arc<Mutex<Session>>>> {
-    static SESSIONS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<Session>>>>> = OnceLock::new();
+/// A loaded model session plus whether it runs on the accelerator.
+///
+/// Cached per model path. `accelerated` is true only when the host adapter
+/// asked for DirectML and its session could be created; an inference that
+/// fails on the accelerator rebuilds the session on CPU and retries once, so
+/// the recording still gets beat markers instead of an error.
+struct LoadedSession {
+    session: Arc<Mutex<Session>>,
+    accelerated: bool,
+}
+
+fn sessions() -> &'static Mutex<HashMap<PathBuf, LoadedSession>> {
+    static SESSIONS: OnceLock<Mutex<HashMap<PathBuf, LoadedSession>>> = OnceLock::new();
     SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn load_session(path: &Path) -> Result<Arc<Mutex<Session>>, BeatError> {
-    if let Some(existing) = sessions()
-        .lock()
-        .ok()
-        .and_then(|map| map.get(path).cloned())
-    {
+/// The execution providers for one session, in registration order.
+///
+/// The installed host adapter names the preference
+/// (`or_platform::host().onnx_execution_provider()`): Windows answers DirectML
+/// only when the system `DirectML.dll` loads and DXGI reports a non-software
+/// hardware adapter; every other host (and a Windows machine without a D3D12
+/// device) answers CPU. The CPU provider is always appended so a session can
+/// still be created when the accelerator cannot register.
+fn providers_for(
+    preference: or_platform::OnnxExecutionProvider,
+) -> Vec<ort::ep::ExecutionProviderDispatch> {
+    match preference {
+        or_platform::OnnxExecutionProvider::Cpu => cpu_providers(),
+        or_platform::OnnxExecutionProvider::DirectMl => vec![
+            ort::ep::DirectML::default().build(),
+            ort::ep::CPU::default().build(),
+        ],
+    }
+}
+
+fn cpu_providers() -> Vec<ort::ep::ExecutionProviderDispatch> {
+    vec![ort::ep::CPU::default().build()]
+}
+
+fn build_session(
+    path: &Path,
+    providers: &[ort::ep::ExecutionProviderDispatch],
+) -> Result<Session, BeatError> {
+    Session::builder()
+        .map_err(|error| BeatError::Inference(error.to_string()))?
+        .with_optimization_level(GraphOptimizationLevel::Level3)
+        .unwrap_or_else(|error| error.recover())
+        .with_intra_threads(2)
+        .map_err(|error| BeatError::Inference(error.to_string()))?
+        .with_execution_providers(providers)
+        .map_err(|error| BeatError::Inference(error.to_string()))?
+        .commit_from_file(path)
+        .map_err(|error| BeatError::Inference(error.to_string()))
+}
+
+fn load_session(path: &Path) -> Result<LoadedSession, BeatError> {
+    if let Some(existing) = sessions().lock().ok().and_then(|map| {
+        map.get(path).map(|loaded| LoadedSession {
+            session: Arc::clone(&loaded.session),
+            accelerated: loaded.accelerated,
+        })
+    }) {
         return Ok(existing);
     }
     if !path.is_file() {
@@ -80,19 +132,54 @@ fn load_session(path: &Path) -> Result<Arc<Mutex<Session>>, BeatError> {
             path.display()
         )));
     }
-    let session = Session::builder()
-        .map_err(|error| BeatError::Inference(error.to_string()))?
-        .with_optimization_level(GraphOptimizationLevel::Level3)
-        .unwrap_or_else(|error| error.recover())
-        .with_intra_threads(2)
-        .map_err(|error| BeatError::Inference(error.to_string()))?
-        .commit_from_file(path)
-        .map_err(|error| BeatError::Inference(error.to_string()))?;
-    let session = Arc::new(Mutex::new(session));
+    let preference = or_platform::host().onnx_execution_provider();
+    let (session, accelerated) = match build_session(path, &providers_for(preference)) {
+        Ok(session) => (
+            session,
+            preference == or_platform::OnnxExecutionProvider::DirectMl,
+        ),
+        Err(error) => {
+            // An accelerator session that cannot open falls back to CPU in the
+            // same call: the recording still gets beat markers, just on the CPU.
+            if preference == or_platform::OnnxExecutionProvider::Cpu {
+                return Err(error);
+            }
+            (build_session(path, &cpu_providers())?, false)
+        }
+    };
+    let loaded = LoadedSession {
+        session: Arc::new(Mutex::new(session)),
+        accelerated,
+    };
     if let Ok(mut map) = sessions().lock() {
-        map.insert(path.to_path_buf(), Arc::clone(&session));
+        map.insert(
+            path.to_path_buf(),
+            LoadedSession {
+                session: Arc::clone(&loaded.session),
+                accelerated,
+            },
+        );
     }
-    Ok(session)
+    Ok(loaded)
+}
+
+/// Drops a cached session so the next attempt rebuilds it on the CPU provider.
+fn demote_to_cpu(path: &Path) -> Result<LoadedSession, BeatError> {
+    let session = build_session(path, &cpu_providers())?;
+    let loaded = LoadedSession {
+        session: Arc::new(Mutex::new(session)),
+        accelerated: false,
+    };
+    if let Ok(mut map) = sessions().lock() {
+        map.insert(
+            path.to_path_buf(),
+            LoadedSession {
+                session: Arc::clone(&loaded.session),
+                accelerated: false,
+            },
+        );
+    }
+    Ok(loaded)
 }
 
 fn hz_to_mel(hz: f64) -> f64 {
@@ -235,11 +322,12 @@ fn window_starts(frames: usize, chunk: usize) -> Vec<isize> {
 }
 
 fn listen(
-    session: &Arc<Mutex<Session>>,
+    loaded: &LoadedSession,
     window: Vec<f32>,
     length: usize,
 ) -> Result<(Vec<f32>, Vec<f32>), BeatError> {
-    let mut session = session
+    let mut session = loaded
+        .session
         .lock()
         .map_err(|_| BeatError::Inference("beat session lock failed".to_owned()))?;
     let input_name = session
@@ -324,7 +412,7 @@ pub fn analyse_beat_this(model_path: &Path, samples: &[f32]) -> Result<BeatDetec
     if samples.is_empty() {
         return Err(BeatError::InvalidInput);
     }
-    let session = load_session(model_path)?;
+    let loaded = load_session(model_path)?;
     let seconds = samples.len() as f64 / f64::from(BEAT_THIS_RATE);
     let spect = beat_this_log_mel(samples);
     let frames = spect.len() / MELS;
@@ -336,10 +424,24 @@ pub fn analyse_beat_this(model_path: &Path, samples: &[f32]) -> Result<BeatDetec
         });
     }
     let starts = window_starts(frames, CHUNK);
+    let mut current = loaded;
     let mut listened: Vec<Option<(Vec<f32>, Vec<f32>)>> = vec![None; starts.len()];
     for (index, &start) in starts.iter().enumerate() {
         let (window, length) = window_of(&spect, frames, start, CHUNK);
-        listened[index] = Some(listen(&session, window, length)?);
+        match listen(&current, window.clone(), length) {
+            Ok(listened_window) => listened[index] = Some(listened_window),
+            Err(error) if current.accelerated => {
+                // The accelerator failed mid-inference (a driver reset, a lost
+                // device, a shape DirectML rejects): rebuild on the CPU
+                // provider and retry this window, and keep CPU for the rest
+                // of the recording.
+                let cpu = demote_to_cpu(model_path)?;
+                let retried = listen(&cpu, window, length).map_err(|_| error)?;
+                listened[index] = Some(retried);
+                current = cpu;
+            }
+            Err(error) => return Err(error),
+        }
     }
     let mut beat_act = vec![f32::NAN; frames];
     let mut down_act = vec![f32::NAN; frames];
@@ -651,5 +753,45 @@ mod tests {
         let tempo = result.tempo.expect("tempo");
         assert!((tempo - 120.0).abs() < 1.0, "{tempo}");
         assert!(result.beats.len() >= 15);
+    }
+
+    #[test]
+    fn the_cpu_preference_registers_only_the_cpu_provider() {
+        let providers = providers_for(or_platform::OnnxExecutionProvider::Cpu);
+        assert_eq!(providers.len(), 1);
+        assert!(providers[0].downcast_ref::<ort::ep::CPU>().is_some());
+    }
+
+    #[test]
+    fn the_directml_preference_lists_directml_then_cpu_so_cpu_can_still_register() {
+        // The CPU provider is always appended: a machine without a D3D12
+        // device must still create a session, never fail.
+        let providers = providers_for(or_platform::OnnxExecutionProvider::DirectMl);
+        assert_eq!(providers.len(), 2);
+        assert!(providers[0].downcast_ref::<ort::ep::DirectML>().is_some());
+        assert!(providers[1].downcast_ref::<ort::ep::CPU>().is_some());
+    }
+
+    #[test]
+    fn a_directml_session_falls_back_to_cpu_when_the_provider_cannot_register() {
+        // Exercise the CPU fallback against a real beat model when one is
+        // installed on this host (Linux/macOS `ort` has no DirectML API; a
+        // Windows machine without a device answers CPU from the probe and the
+        // session still opens with the CPU provider appended).
+        let model = std::env::var_os("OR_BEAT_MODEL_FOR_TESTS")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                or_platform::host()
+                    .app_data_root()
+                    .map(|root| root.join("Models").join("16-beat-this-small0-3-1.0.model"))
+                    .unwrap_or_default()
+            });
+        if !model.is_file() {
+            return;
+        }
+        let providers = providers_for(or_platform::OnnxExecutionProvider::DirectMl);
+        let session = build_session(&model, &providers)
+            .expect("a session with DirectML first and CPU appended must still open");
+        assert!(!session.inputs().is_empty());
     }
 }

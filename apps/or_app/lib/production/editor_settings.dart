@@ -1,9 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path_provider/path_provider.dart';
-
 import '../support/atomic_file.dart';
+import '../support/host_platform.dart';
 
 /// A change to the editor preferences, applied to the value the file holds.
 ///
@@ -189,7 +188,7 @@ class EditorSettingsStore {
     Future<Directory> Function()? supportDirectory,
     this.loader,
     this.saver,
-  }) : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
+  }) : _supportDirectory = supportDirectory ?? defaultSupportDirectory;
 
   final Future<Directory> Function() _supportDirectory;
   final Future<EditorSettings> Function()? loader;
@@ -205,6 +204,15 @@ class EditorSettingsStore {
   /// not the screen, is the authority. Null until the first read.
   EditorSettings? get lastKnown => _lastKnown;
   EditorSettings? _lastKnown;
+
+  /// Identity of the file the cached [_lastKnown] was read from: length and
+  /// modification time. A `load()` whose file has not changed answers the
+  /// cached value without reading and decoding the JSON again — the shell
+  /// reads this file at launch, when a project opens and on several surfaces,
+  /// and every read used to re-parse it (measured 2026-12-28: the duplicate
+  /// read was invisible in `strace -e read` only because the parse was cheap,
+  /// but it is still needless I/O and JSON work at startup).
+  String? _cachedStamp;
 
   Future<File> settingsFile() async {
     final support = await _supportDirectory();
@@ -222,10 +230,24 @@ class EditorSettingsStore {
     }
     try {
       final file = await settingsFile();
-      if (!await file.exists()) return _lastKnown = const EditorSettings();
-      return _lastKnown = EditorSettings.fromJson(
+      final stat = await file.stat();
+      // A missing file has a stat with type notFound; treat it like an empty
+      // preference file and remember that answer too so repeated calls at
+      // Home do not poll the filesystem.
+      final stamp =
+          '${stat.modified.microsecondsSinceEpoch}:${stat.size}:${stat.type}';
+      if (_cachedStamp == stamp && _lastKnown != null) {
+        return _lastKnown!;
+      }
+      if (stat.type == FileSystemEntityType.notFound) {
+        _cachedStamp = stamp;
+        return _lastKnown = const EditorSettings();
+      }
+      final parsed = EditorSettings.fromJson(
         jsonDecode(await file.readAsString()),
       );
+      _cachedStamp = stamp;
+      return _lastKnown = parsed;
     } catch (_) {
       return const EditorSettings();
     }
@@ -255,6 +277,15 @@ class EditorSettingsStore {
     final write = _pending.then((_) async {
       final file = await settingsFile();
       await writeJsonAtomically(file, settings.toJson());
+      // The next load must see the stamp the write produced, not the stale
+      // cached stamp of the pre-write file.
+      try {
+        final stat = await file.stat();
+        _cachedStamp =
+            '${stat.modified.microsecondsSinceEpoch}:${stat.size}:${stat.type}';
+      } catch (_) {
+        _cachedStamp = null;
+      }
     });
     _pending = write.catchError((_) {});
     return write;

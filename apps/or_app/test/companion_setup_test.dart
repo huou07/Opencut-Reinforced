@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:or_app/support/host_platform.dart';
 import 'package:or_app/updates/companion_setup.dart';
 
 void main() {
@@ -98,4 +99,87 @@ void main() {
       'brew install ffmpeg',
     );
   });
+
+  test('a Flatpak setup command stops early naming the missing tool', () {
+    // Inside Flatpak only the GNOME runtime is present; PATH here is a bare
+    // directory so node/pip/git/apt cannot be found.
+    const flatpak = HostPlatform(
+      isWindows: false,
+      isMacOS: false,
+      isLinux: true,
+      environment: {'HOME': '/home/user', 'PATH': ''},
+      executablePath: '/app/opencut-reinforced/or_app',
+      flatpakInfoPresent: true,
+    );
+    final npm = CompanionSetup.sandboxRefusal(
+      'npm install --prefix "/x" three puppeteer',
+      platform: flatpak,
+    );
+    expect(npm, isNotNull);
+    expect(npm, contains('Node.js'));
+    expect(npm, contains('.deb build'));
+    expect(npm, contains('run the setup command on the host'));
+    expect(
+      CompanionSetup.sandboxRefusal(
+        'python3 -m pip install manim',
+        platform: flatpak,
+      ),
+      contains('pip'),
+    );
+    expect(
+      CompanionSetup.sandboxRefusal(
+        'sudo apt-get install blender',
+        platform: flatpak,
+      ),
+      contains('apt'),
+    );
+    // A command the runtime can run (bash) and a non-Flatpak host are not
+    // refused.
+    expect(
+      CompanionSetup.sandboxRefusal(
+        'bash build_rive_companion.sh',
+        platform: flatpak,
+      ),
+      isNull,
+    );
+    expect(
+      CompanionSetup.sandboxRefusal(
+        'npm install three',
+        platform: HostPlatform(
+          isWindows: false,
+          isMacOS: false,
+          isLinux: true,
+          environment: const {'HOME': '/home/user', 'PATH': ''},
+          executablePath: '/opt/opencut-reinforced/or_app',
+          flatpakInfoPresent: false,
+        ),
+      ),
+      isNull,
+    );
+  });
+
+  test(
+    'running a sandbox-blocked setup returns the refusal without a shell',
+    () async {
+      if (Platform.isWindows) return;
+      const flatpak = HostPlatform(
+        isWindows: false,
+        isMacOS: false,
+        isLinux: true,
+        environment: {'HOME': '/home/user', 'PATH': ''},
+        executablePath: '/app/opencut-reinforced/or_app',
+        flatpakInfoPresent: true,
+      );
+      final lines = <String>[];
+      final result = await const CompanionSetup(
+        isWindows: false,
+        platform: flatpak,
+      ).run('npm install --prefix "/x" three', onLine: lines.add);
+      expect(result.exitCode, -1);
+      expect(result.succeeded, isFalse);
+      expect(result.output.join('\n'), contains('Node.js'));
+      expect(result.output.join('\n'), contains('.deb build'));
+      expect(lines, isNotEmpty);
+    },
+  );
 }

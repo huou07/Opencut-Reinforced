@@ -52,8 +52,10 @@ rather than a blocked process.
 ## Build and run the app
 
 ```sh
-cd apps/or_app && flutter build macos --debug
-open build/macos/Build/Products/Debug/or_app.app
+cd apps/or_app && flutter build macos --debug   # UI harness debug bundle only
+# open the bundle the harness step above built
+bundle_ref=build/macos/Build/Products/Debug/or_app.app
+open "$bundle_ref"
 ```
 
 Release bundle, including packaging and codesigning:
@@ -200,9 +202,9 @@ after the app asks with `AVCaptureDevice.requestAccess`. Two consequences:
 - `xcodebuild test` runs the app as a test host: the native test reads the
   permission status and must never call the request method, or it blocks on a
   system dialog.
-- Re-signing the Debug bundle (every `xcodebuild`/`flutter build`) changes an
-  ad-hoc build's code identity, so a grant may be asked for again. Clear a stale
-  entry with `tccutil reset Microphone io.github.huou07.orApp`.
+- Re-signing the Debug bundle (every `xcodebuild` run) changes an ad-hoc
+  build's code identity, so a grant may be asked for again. Clear a stale entry
+  with `tccutil reset Microphone io.github.huou07.orApp`.
 
 ## Trap: stale bridge hook cache
 

@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'package:or_app_bridge/or_app_bridge.dart' as rust;
-import 'package:path_provider/path_provider.dart';
 
 import '../support/atomic_file.dart';
 import '../support/host_platform.dart';
@@ -275,7 +274,7 @@ class AssistantSettings {
 /// change — which is why [update] is the write to use.
 class AssistantSettingsStore {
   AssistantSettingsStore({Future<Directory> Function()? supportDirectory})
-    : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
+    : _supportDirectory = supportDirectory ?? defaultSupportDirectory;
 
   final Future<Directory> Function() _supportDirectory;
   AssistantSettings _lastLoaded = const AssistantSettings();
@@ -567,6 +566,12 @@ List<String> _harnessDirectories(HostPlatform host) {
       host.join(localAppData, 'Programs', 'dsh'),
     if (host.isWindows && localAppData.isNotEmpty)
       host.join(localAppData, 'pnpm'),
+    // Antigravity CLI's default Windows installer target (`agy.exe`).
+    if (host.isWindows && localAppData.isNotEmpty)
+      host.join(localAppData, 'agy', 'bin'),
+    // A per-user Node install; npm `.cmd` shims call `node` through PATH.
+    if (host.isWindows && localAppData.isNotEmpty)
+      host.join(localAppData, 'node'),
     if (host.isWindows && appData.isNotEmpty) host.join(appData, 'dsh', 'bin'),
     if (host.isWindows && programFiles.isNotEmpty)
       host.join(programFiles, 'nodejs'),

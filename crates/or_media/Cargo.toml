@@ -18,7 +18,13 @@ or_platform = { path = "../or_platform" }
 # `or_render` uses for MotionScene stills, pinned to the same version so the
 # tree carries one PNG implementation.
 png = "=0.17.16"
-ort = "=2.0.0-rc.13"
+# `ort`'s Windows x64 prebuilt is the `directml` build (links the system
+# `DirectML.dll`); every other target resolves its own prebuilt. The feature
+# is enabled everywhere and `lax-feature-matching` lets `ort-sys` pick the
+# exact prebuilt on each target; the DirectML EP itself is only *chosen* when
+# the host adapter's probe says the machine has a D3D12 device (see
+# `or_platform::OnnxExecutionProvider`), and every session falls back to CPU.
+ort = { version = "=2.0.0-rc.13", features = ["directml", "lax-feature-matching"] }
 or_runtime = { path = "../or_runtime" }
 serde_json = "1.0.151"
 # SVG stays in-process: an imported vector file is rasterised by the app itself
@@ -34,6 +40,15 @@ or_scratch = { path = "../or_scratch" }
 
 [target.'cfg(unix)'.dev-dependencies]
 or_os_adapter_deb_x86 = { path = "../or_os_adapter_deb_x86" }
+or_os_adapter_mac_arm = { path = "../or_os_adapter_mac_arm" }
+
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dev-dependencies]
+or_os_adapter_winx86 = { path = "../or_os_adapter_winx86" }
+
+[target.'cfg(windows)'.dependencies]
+# FFmpeg reports POSIX errno values (AVERROR(EAGAIN)); the Windows CRT's
+# EAGAIN constant comes from libc so the shared crates name it instead of 11.
+libc = "0.2"
 
 [lints]
 workspace = true

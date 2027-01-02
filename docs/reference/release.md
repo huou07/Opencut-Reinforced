@@ -1,6 +1,6 @@
 # Release and Distribution
 
-Last reviewed: 2026-12-03
+Last reviewed: 2026-12-30
 
 Scope: what is published today, how each desktop release is built and verified,
 and what remains for a broader platform matrix.
@@ -34,12 +34,13 @@ Five assets are published per release:
 | `Opencut-Reinforced-<version>-linux-x64.deb` | `desktop-release.yml` (ubuntu-24.04) |
 | `Opencut-Reinforced-<version>-windows-x64-setup.exe` | `desktop-release.yml` (windows-latest) |
 | `Opencut-Reinforced-<version>-windows-x64.zip` | `desktop-release.yml` (windows-latest) |
-| `opencut-reinforced-<version>-x86_64.flatpak` | uploaded by hand — CI does not build it |
+| `Opencut-Reinforced-<version>-x86_64.flatpak` | `desktop-release.yml` (ubuntu-24.04, from the same staged Linux bundle as the `.deb`) |
 
-The tag run publishes the four CI artifacts and writes `SHA256SUMS.txt`; the
-Flatpak is built locally with `scripts/package_linux_flatpak.sh` and attached to
-the same release, and its entry is appended to `SHA256SUMS.txt`. A release with
-a missing or mismatched Flatpak is incomplete, not "four out of five".
+The tag run publishes all five assets and writes `SHA256SUMS.txt`. The `.deb`
+and the `.flatpak` come from one staged bundle: the Flatpak packaging script
+requires the same release payload (`data/web`, `or`, `whisper-cli`,
+`or-whisper-provider`, FFmpeg/app and licences). A release with a missing or
+mismatched Flatpak is incomplete, not "four out of five".
 
 All five assets for 0.1.29 were built from `main` at
 `bd6f6f11c49b7528ce002d8dbe11dc99084f4872`, installed on the machine each one
@@ -258,12 +259,12 @@ signing step; the local pipeline stops at ad-hoc signing because this mission ha
 no account. The Windows `.zip`, the Windows `.setup.exe`, the Linux `.deb` and the Linux
 `.flatpak` are unsigned packages: they install by extraction, by the per-user
 installer, by `dpkg -i` and by `flatpak install` respectively, and none of them
-is notarised. The Flatpak manifest, AppStream metadata and packaging script live
-in `flatpak/` and `scripts/package_linux_flatpak.sh`; the sandbox grants only
-documents, videos, downloads, the display, the GPU device and network (for the
-configured assistant provider and loopback sidecars). Companion tools installed
-on the host are outside the sandbox by design and are not silently reachable
-from it.
+is notarised. The Flatpak manifest, AppStream metadata and packaging script live in `flatpak/`
+and `scripts/package_linux_flatpak.sh`; the self-distributed sandbox grants home
+and removable media (`--filesystem=home`, `/media`, `/run/media`), the display,
+the GPU device, pulseaudio and network (for the configured assistant provider
+and loopback sidecars), and the Assistant refuses to start a host ACP harness
+inside the sandbox (it needs the `.deb` build; ADR 0009).
 Android is out of the desktop matrix and iOS and web are not targets.
 
 ## Platforms

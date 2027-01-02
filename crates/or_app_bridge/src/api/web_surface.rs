@@ -13,6 +13,8 @@
 //! desktop window dispatches it.
 
 use std::str::FromStr;
+
+pub mod runtime_setup;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -27,8 +29,9 @@ static CANONICAL_WORKSPACE_SYNC: AtomicBool = AtomicBool::new(true);
 use flutter_rust_bridge::frb;
 use or_core::{ApplicationRequest, ApplicationResponse, CommandEnvelope};
 use or_core::{RationalRate, RationalTime};
+pub use or_web::FrameError;
 use or_web::{
-    AssistantTarget, FrameError, FrameReply, FrameRequest, MediaArtifact, MediaArtifactHandler,
+    AssistantTarget, FrameReply, FrameRequest, MediaArtifact, MediaArtifactHandler,
     MediaArtifactOutcome, MediaImportHandler, MediaImportOutcome, PreviewFrameHandler,
     PreviewPreset, PreviewTrackingHandler, PreviewTransitionHandler, TickFrameReply,
     TransportAction, WebProjectActions, WebProjectHosting, WebProjectSurface, WebServer,
@@ -146,6 +149,30 @@ impl WebTranscriptionControl for SurfaceTranscription {
         self.service()?
             .cancel_model_download(download_id)
             .map_err(transcription_error)
+    }
+
+    fn host_download(&self, model_id: &str) -> Result<serde_json::Value, FrameError> {
+        let service = self.service()?;
+        let download = service
+            .begin_model_download(model_id)
+            .map_err(transcription_error)?;
+        let destination = std::path::PathBuf::from(&download.destination);
+        let transfer = runtime_setup::curl_to_file(
+            &download.source,
+            &destination,
+            "TRANSCRIPTION_DOWNLOAD_FAILED",
+        );
+        if let Err(error) = transfer {
+            let _ = service.cancel_model_download(&download.download_id);
+            return Err(error);
+        }
+        match service.finish_model_download(&download.download_id) {
+            Ok(info) => Ok(transcription_model_json(info)),
+            Err(error) => {
+                let _ = service.cancel_model_download(&download.download_id);
+                Err(transcription_error(error))
+            }
+        }
     }
 
     fn proposal(&self, job_id: &str) -> Result<Option<serde_json::Value>, FrameError> {
@@ -672,6 +699,7 @@ fn export_job_value(view: ProjectExportJobView) -> serde_json::Value {
             "progress": {
                 "completed": view.progress_completed,
                 "total": view.progress_total,
+                "fps": view.progress_fps,
             },
             "detail": view.detail,
             "failure_message": view.failure_message,
@@ -835,6 +863,18 @@ impl WebProjectActions for SurfaceProjectActions {
 
     fn remove_ai_model(&self, model_id: &str) -> Result<serde_json::Value, FrameError> {
         let result = crate::api::ai_models::remove_ai_model(model_id.to_owned());
+        if result.ok {
+            Ok(crate::api::ai_models::model_action_json(result))
+        } else {
+            Err(FrameError {
+                code: result.code,
+                message: result.message,
+            })
+        }
+    }
+
+    fn download_ai_model(&self, model_id: &str) -> Result<serde_json::Value, FrameError> {
+        let result = crate::api::ai_models::download_ai_model(model_id.to_owned());
         if result.ok {
             Ok(crate::api::ai_models::model_action_json(result))
         } else {
@@ -1263,6 +1303,12 @@ impl WebProjectActions for SurfaceProjectActions {
                 code: "MEDIA_FOLDER_UNREADABLE".to_owned(),
                 message: format!("the folder {} cannot be read: {error}", directory.display()),
             })?;
+            // The names in one directory, for the case-collision guard below.
+            // A folder a case-sensitive host copied onto NTFS/APFS can hold
+            // `Clip.mp4` and `clip.mp4`; both would land on one file, so the
+            // import refuses the ambiguous pair the way the desktop folder
+            // picker does (`enumerateMediaFolderSources`).
+            let mut directory_names: Vec<String> = Vec::new();
             for entry in entries {
                 let entry = entry.map_err(|error| FrameError {
                     code: "MEDIA_FOLDER_UNREADABLE".to_owned(),
@@ -1279,14 +1325,38 @@ impl WebProjectActions for SurfaceProjectActions {
                     continue;
                 }
                 let path = entry.path();
+                let name = entry.file_name().to_string_lossy().into_owned();
+                // Skip host metadata (`Thumbs.db`, `desktop.ini`, `.DS_Store`,
+                // `._*`, `$RECYCLE.BIN`, …) through the installed adapter: a
+                // folder import on Windows or macOS must not offer them.
+                if or_platform::host().is_host_metadata_name(&name) {
+                    continue;
+                }
                 if file_type.is_dir() {
+                    directory_names.push(name);
                     stack.push(path);
                 } else if file_type.is_file() {
+                    directory_names.push(name);
                     paths.push(path.to_string_lossy().into_owned());
                     if paths.len() >= LIMIT {
                         break;
                     }
                 }
+            }
+            let collisions = or_platform::host().find_case_collisions(&directory_names);
+            if !collisions.is_empty() {
+                let pairs: Vec<String> = collisions
+                    .iter()
+                    .take(3)
+                    .map(|(first, second)| format!("{first} / {second}"))
+                    .collect();
+                return Err(FrameError {
+                    code: "MEDIA_FOLDER_CASE_COLLISION".to_owned(),
+                    message: format!(
+                        "This folder has media names that differ only by upper/lower case ({}), which this filesystem treats as one file. Rename them so each name is unique, then import again.",
+                        pairs.join(", ")
+                    ),
+                });
             }
             if paths.len() >= LIMIT {
                 break;
@@ -3212,11 +3282,31 @@ pub fn start_web_surface_detached(
     host: String,
     port: u16,
 ) -> Result<WebSurfaceState, ProjectBridgeError> {
+    crate::platform::install_active_platform();
+    // Startup housekeeping: stale `*.bak-*` scratch copies in the support folder
+    // (a test lane or a manual repair left them) are removed once they are a
+    // week old; real files (tabs, settings, workspace, caches) are untouched.
+    if let Some(root) = or_web::app_support_root() {
+        or_web::prune_stale_bak_files(&root, std::time::Duration::from_secs(7 * 24 * 3600));
+    }
     let mut runtime = lock_web_surface()?;
     if runtime.server.is_some() {
         return Ok(runtime.state());
     }
     runtime.start(host, port)
+}
+
+/// Stops the process-wide surface before the GUI has any project handle.
+pub fn stop_web_surface_detached() -> Result<WebSurfaceState, ProjectBridgeError> {
+    let mut runtime = lock_web_surface()?;
+    runtime.stop();
+    Ok(runtime.state())
+}
+
+/// Reports the process-wide surface state when the window is at Home.
+pub fn web_surface_state_detached() -> Result<WebSurfaceState, ProjectBridgeError> {
+    let runtime = lock_web_surface()?;
+    Ok(runtime.state())
 }
 
 /// Clears the process-wide surface and workspace between integration tests.
@@ -3225,6 +3315,13 @@ pub fn start_web_surface_detached(
 /// Tests exercise several handles in one binary and therefore need the same reset
 /// the app gets by stopping the surface and closing every Web project. This is a
 /// test hook only; no production path calls it.
+/// Turns the shared `tabs.json` sync back on (or off) for a test that drives
+/// the canonical-workspace path itself. Test hook only.
+#[doc(hidden)]
+pub fn set_canonical_workspace_sync_for_tests(enabled: bool) {
+    CANONICAL_WORKSPACE_SYNC.store(enabled, Ordering::SeqCst);
+}
+
 #[doc(hidden)]
 pub fn reset_web_surface_for_tests() -> Result<(), ProjectBridgeError> {
     CANONICAL_WORKSPACE_SYNC.store(false, Ordering::SeqCst);
@@ -3256,6 +3353,37 @@ struct WebProjectEntry {
     /// second view. Closing this browser tab must detach, not close the desktop
     /// project or remove it from the shared registry.
     borrowed: bool,
+}
+
+impl WebProjectEntry {
+    /// Closes the project this entry owns, or detaches a borrowed view.
+    ///
+    /// A borrowed entry is a view of a project the desktop window owns: the
+    /// close only tells its host another surface is done with it (the desktop
+    /// tab's handle keeps the host and its IPC server). An entry this browser
+    /// opened owns the host, so closing it runs the full teardown
+    /// (`ProjectHostHandle::close_owned`) — stopping local IPC and draining the
+    /// preview runtime. Closing it with `close_shared` alone left the IPC worker
+    /// holding the live host and its decoder sessions alive forever.
+    fn close_if_owned(
+        mut self,
+        discard_unsaved: bool,
+        discard_recovery_checkpoint: bool,
+    ) -> Result<(), or_ipc::LiveProjectHostError> {
+        if self.borrowed {
+            return self
+                .surface
+                .host
+                .close_shared(discard_unsaved, discard_recovery_checkpoint);
+        }
+        match self._keepalive.take() {
+            Some(mut handle) => handle.close_owned(discard_unsaved, discard_recovery_checkpoint),
+            None => self
+                .surface
+                .host
+                .close_shared(discard_unsaved, discard_recovery_checkpoint),
+        }
+    }
 }
 
 /// The browser's own project lifecycle.
@@ -3365,6 +3493,20 @@ struct WebProjects {
     active: usize,
 }
 
+/// Whether a shared project surface is on a host that has started closing.
+///
+/// A borrowed entry on such a host is no longer a project the page can show:
+/// every read asks the host and gets `SessionClosing`. Checked before keeping
+/// or adding a canonical tab so the workspace drops it instead of serving a
+/// stale closing session (the `WEB_SESSION_CLOSING` answer after the desktop
+/// window closed its project).
+fn host_is_closing(surface: &WebProjectSurface) -> bool {
+    matches!(
+        surface.host.describe(),
+        Err(or_ipc::LiveProjectHostError::SessionClosing)
+    )
+}
+
 struct WebProjectWorkspace {
     projects: std::sync::Mutex<WebProjects>,
 }
@@ -3410,6 +3552,7 @@ impl WebProjectWorkspace {
         };
         let previous_active = projects.active;
         let mut desired: Vec<WebProjectEntry> = Vec::new();
+        let mut pending_drops: Vec<WebProjectEntry> = Vec::new();
         for tab in &session.tabs {
             let path_buf = std::path::PathBuf::from(&tab.path);
             if let Some(index) = projects
@@ -3418,6 +3561,15 @@ impl WebProjectWorkspace {
                 .position(|entry| entry.path == path_buf)
             {
                 let entry = projects.entries.remove(index);
+                // A borrowed entry whose desktop host has closed (the tab file
+                // can still name it while the desktop rewrites it) must not be
+                // served: describe() would answer `WEB_SESSION_CLOSING` for a
+                // project that is really gone. Drop it so `/api/session`
+                // reports no project; a later tab for the path starts fresh.
+                if entry.borrowed && host_is_closing(&entry.surface) {
+                    pending_drops.push(entry);
+                    continue;
+                }
                 desired.push(entry);
                 continue;
             }
@@ -3428,6 +3580,10 @@ impl WebProjectWorkspace {
                     .unwrap_or_else(|| "Project".to_owned());
                 let surface = handle.web_project_surface();
                 let entry = web_project_entry(surface, path_buf, name, Some(handle), true);
+                if host_is_closing(&entry.surface) {
+                    pending_drops.push(entry);
+                    continue;
+                }
                 desired.push(entry);
             }
         }
@@ -3448,10 +3604,8 @@ impl WebProjectWorkspace {
             })
             .unwrap_or_else(|| previous_active.min(len.saturating_sub(1)));
         drop(projects);
-        for entry in dropped {
-            if !entry.borrowed {
-                let _ = entry.surface.host.close_shared(true, false);
-            }
+        for entry in dropped.into_iter().chain(pending_drops) {
+            let _ = entry.close_if_owned(true, false);
         }
     }
 
@@ -3511,6 +3665,42 @@ impl WebProjectWorkspace {
         }
         drop(projects);
         let _ = or_core::save_session(&file, &session);
+    }
+
+    /// Retires borrowed entries whose desktop host has started closing.
+    ///
+    /// Called after every canonical sync: the desktop may have closed its
+    /// project without the canonical `tabs.json` being rewritten yet (or at all,
+    /// when the window never persisted a tab row). Keeping such an entry made
+    /// `/api/session` answer `503 WEB_SESSION_CLOSING` for a project that is
+    /// really gone; dropping it reports an empty session and lets the page open
+    /// another project. A project the browser itself opened is not borrowed and
+    /// is closed by its own route instead.
+    fn drop_closing_borrowed_entries(&self) {
+        let mut dropped: Vec<WebProjectEntry> = Vec::new();
+        if let Ok(mut projects) = self.projects.lock() {
+            let mut index = 0;
+            while index < projects.entries.len() {
+                if projects.entries[index].borrowed
+                    && host_is_closing(&projects.entries[index].surface)
+                {
+                    let entry = projects.entries.remove(index);
+                    dropped.push(entry);
+                    if projects.entries.is_empty() {
+                        projects.active = 0;
+                    } else if index < projects.active {
+                        projects.active -= 1;
+                    } else if index == projects.active {
+                        projects.active = index.min(projects.entries.len() - 1);
+                    }
+                } else {
+                    index += 1;
+                }
+            }
+        }
+        for entry in dropped {
+            let _ = entry.close_if_owned(true, false);
+        }
     }
 
     fn seed(&self, surface: WebProjectSurface, path: std::path::PathBuf, name: String) {
@@ -3614,19 +3804,20 @@ impl WebProjectWorkspace {
             ));
         };
         if !projects.entries[index].borrowed {
-            projects.entries[index]
-                .surface
-                .host
-                .close_shared(discard_unsaved, discard_recovery_checkpoint)
-                .map_err(|error| {
-                    let code = match error {
-                        or_ipc::LiveProjectHostError::UnsavedChanges => "WEB_UNSAVED_CHANGES",
-                        or_ipc::LiveProjectHostError::SessionClosing => "WEB_SESSION_CLOSING",
-                        or_ipc::LiveProjectHostError::LockPoisoned => "WEB_STATE_UNAVAILABLE",
-                        _ => "WEB_PROJECT_CLOSE_FAILED",
-                    };
-                    frame_error(code, error.to_string())
-                })?;
+            // A project this browser opened owns its host: the close must stop
+            // its local IPC server and drain its preview runtime, not only mark
+            // the shared session closing. See `close_owned`.
+            let keepalive = projects.entries[index]._keepalive.take();
+            let teardown = match keepalive {
+                Some(mut handle) => {
+                    handle.close_owned(discard_unsaved, discard_recovery_checkpoint)
+                }
+                None => projects.entries[index]
+                    .surface
+                    .host
+                    .close_shared(discard_unsaved, discard_recovery_checkpoint),
+            };
+            teardown.map_err(web_close_error)?;
         }
         let entry = projects.entries.remove(index);
         if projects.entries.is_empty() {
@@ -3644,6 +3835,17 @@ impl WebProjectWorkspace {
         }
         Ok(())
     }
+}
+
+/// Maps a shared-host close refusal to the code a browser page acts on.
+fn web_close_error(error: or_ipc::LiveProjectHostError) -> FrameError {
+    let code = match error {
+        or_ipc::LiveProjectHostError::UnsavedChanges => "WEB_UNSAVED_CHANGES",
+        or_ipc::LiveProjectHostError::SessionClosing => "WEB_SESSION_CLOSING",
+        or_ipc::LiveProjectHostError::LockPoisoned => "WEB_STATE_UNAVAILABLE",
+        _ => "WEB_PROJECT_CLOSE_FAILED",
+    };
+    frame_error(code, error.to_string())
 }
 
 fn web_project_entry(
@@ -3697,6 +3899,232 @@ fn bridge_frame_error(error: ProjectBridgeError) -> FrameError {
 }
 
 impl WebProjectHosting for WebProjectWorkspace {
+    fn runtime_snapshot(&self) -> Result<serde_json::Value, FrameError> {
+        runtime_setup::runtime_snapshot()
+    }
+
+    fn install_speech_runtime(&self) -> Result<serde_json::Value, FrameError> {
+        runtime_setup::install_speech_runtime()
+    }
+
+    fn add_speech_runtime_files(&self, source: &str) -> Result<serde_json::Value, FrameError> {
+        runtime_setup::add_speech_runtime(source)
+    }
+
+    fn remove_speech_runtime(&self) -> Result<serde_json::Value, FrameError> {
+        runtime_setup::remove_speech_runtime()
+    }
+
+    fn performance_report(&self) -> Result<serde_json::Value, FrameError> {
+        serde_json::to_value(crate::api::performance::performance_report()).map_err(|error| {
+            FrameError {
+                code: "WEB_PERFORMANCE_UNREADABLE".to_owned(),
+                message: error.to_string(),
+            }
+        })
+    }
+
+    fn encoding_plan(
+        &self,
+        profile: &str,
+        preferred_h264_encoder: Option<&str>,
+    ) -> Result<serde_json::Value, FrameError> {
+        let plan = crate::api::performance::encoding_plan(
+            profile.to_owned(),
+            preferred_h264_encoder.map(str::to_owned),
+        )
+        .map_err(bridge_frame_error)?;
+        serde_json::to_value(plan).map_err(|error| FrameError {
+            code: "WEB_PERFORMANCE_UNREADABLE".to_owned(),
+            message: error.to_string(),
+        })
+    }
+
+    fn set_graphics_preference(&self, backend: &str) -> Result<serde_json::Value, FrameError> {
+        crate::api::performance::set_graphics_preference(backend.to_owned()).map_err(
+            |message| FrameError {
+                code: "WEB_GRAPHICS_PREFERENCE_REFUSED".to_owned(),
+                message,
+            },
+        )?;
+        Ok(serde_json::json!({ "backend": backend }))
+    }
+
+    fn ai_models_catalog(&self) -> Result<serde_json::Value, FrameError> {
+        Ok(crate::api::ai_models::ai_models_json())
+    }
+
+    fn install_ai_model(
+        &self,
+        model_id: &str,
+        source_path: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let result =
+            crate::api::ai_models::install_ai_model(model_id.to_owned(), source_path.to_owned());
+        if result.ok {
+            Ok(crate::api::ai_models::model_action_json(result))
+        } else {
+            Err(FrameError {
+                code: result.code,
+                message: result.message,
+            })
+        }
+    }
+
+    fn remove_ai_model(&self, model_id: &str) -> Result<serde_json::Value, FrameError> {
+        let result = crate::api::ai_models::remove_ai_model(model_id.to_owned());
+        if result.ok {
+            Ok(crate::api::ai_models::model_action_json(result))
+        } else {
+            Err(FrameError {
+                code: result.code,
+                message: result.message,
+            })
+        }
+    }
+
+    fn download_ai_model(&self, model_id: &str) -> Result<serde_json::Value, FrameError> {
+        let result = crate::api::ai_models::download_ai_model(model_id.to_owned());
+        if result.ok {
+            Ok(crate::api::ai_models::model_action_json(result))
+        } else {
+            Err(FrameError {
+                code: result.code,
+                message: result.message,
+            })
+        }
+    }
+
+    fn companion_tools(&self) -> Result<serde_json::Value, FrameError> {
+        let tools = crate::api::external_tools::list_external_tools();
+        serde_json::to_value(tools)
+            .map(|value| serde_json::json!({ "tools": value }))
+            .map_err(|error| FrameError {
+                code: "WEB_COMPANION_UNREADABLE".to_owned(),
+                message: error.to_string(),
+            })
+    }
+
+    fn check_companion_tool(&self, id: &str) -> Result<serde_json::Value, FrameError> {
+        let tool =
+            crate::api::external_tools::check_external_tool(id.to_owned()).map_err(|message| {
+                FrameError {
+                    code: "WEB_COMPANION_UNKNOWN".to_owned(),
+                    message,
+                }
+            })?;
+        serde_json::to_value(tool)
+            .map(|value| serde_json::json!({ "tool": value }))
+            .map_err(|error| FrameError {
+                code: "WEB_COMPANION_UNREADABLE".to_owned(),
+                message: error.to_string(),
+            })
+    }
+
+    fn launch_companion_tool(&self, id: &str) -> Result<serde_json::Value, FrameError> {
+        let launched =
+            crate::api::external_tools::launch_external_tool(id.to_owned()).map_err(|message| {
+                FrameError {
+                    code: "WEB_COMPANION_LAUNCH_FAILED".to_owned(),
+                    message,
+                }
+            })?;
+        serde_json::to_value(launched)
+            .map(|value| serde_json::json!({ "launch": value }))
+            .map_err(|error| FrameError {
+                code: "WEB_COMPANION_UNREADABLE".to_owned(),
+                message: error.to_string(),
+            })
+    }
+
+    fn companion_runs(&self) -> Result<serde_json::Value, FrameError> {
+        let runs: Vec<serde_json::Value> = crate::api::external_tools::companion_runs()
+            .into_iter()
+            .map(companion_run_json)
+            .collect();
+        Ok(serde_json::json!({ "runs": runs }))
+    }
+
+    fn start_companion_job(
+        &self,
+        request: &serde_json::Value,
+    ) -> Result<serde_json::Value, FrameError> {
+        let text = |key: &str| {
+            request
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        };
+        let Some(id) = text("id") else {
+            return Err(FrameError {
+                code: "WEB_INVALID_BODY".to_owned(),
+                message: "a companion job needs a tool id".to_owned(),
+            });
+        };
+        let run = match text("input_path") {
+            Some(input_path) => {
+                let artboard = text("artboard");
+                let state_machine = text("state_machine");
+                let animation = text("animation");
+                if artboard.is_some() || state_machine.is_some() || animation.is_some() {
+                    crate::api::external_tools::start_companion_job_with_choices(
+                        id,
+                        input_path,
+                        artboard,
+                        state_machine,
+                        animation,
+                    )
+                } else {
+                    crate::api::external_tools::start_companion_job_with_input(id, input_path)
+                }
+            }
+            None => crate::api::external_tools::start_companion_job(id),
+        }
+        .map_err(|message| FrameError {
+            code: "WEB_COMPANION_JOB_FAILED".to_owned(),
+            message,
+        })?;
+        Ok(serde_json::json!({ "run": companion_run_json(run) }))
+    }
+
+    fn stop_companion_job(&self, id: &str) -> Result<serde_json::Value, FrameError> {
+        let run =
+            crate::api::external_tools::stop_companion_job(id.to_owned()).map_err(|message| {
+                FrameError {
+                    code: "WEB_COMPANION_JOB_FAILED".to_owned(),
+                    message,
+                }
+            })?;
+        Ok(serde_json::json!({ "run": companion_run_json(run) }))
+    }
+
+    fn describe_companion_input(
+        &self,
+        id: &str,
+        input_path: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let described = crate::api::external_tools::describe_companion_input(
+            id.to_owned(),
+            input_path.to_owned(),
+        )
+        .map_err(|message| FrameError {
+            code: "WEB_COMPANION_DESCRIBE_FAILED".to_owned(),
+            message,
+        })?;
+        Ok(serde_json::json!({ "described": described }))
+    }
+
+    fn run_companion_setup(&self, id: &str, remove: bool) -> Result<serde_json::Value, FrameError> {
+        crate::api::external_tools::run_external_tool_setup(id.to_owned(), remove).map_err(
+            |message| FrameError {
+                code: "WEB_COMPANION_SETUP_FAILED".to_owned(),
+                message,
+            },
+        )
+    }
+
     fn export_capabilities(&self) -> Result<serde_json::Value, FrameError> {
         serde_json::to_value(crate::api::project::export_capabilities()).map_err(|error| {
             FrameError {
@@ -3717,11 +4145,13 @@ impl WebProjectHosting for WebProjectWorkspace {
 
     fn surface(&self) -> Option<WebProjectSurface> {
         self.sync_from_canonical();
+        self.drop_closing_borrowed_entries();
         WebProjectWorkspace::surface_for(self, "")
     }
 
     fn surface_for(&self, project_id: &str) -> Option<WebProjectSurface> {
         self.sync_from_canonical();
+        self.drop_closing_borrowed_entries();
         WebProjectWorkspace::surface_for(self, project_id)
     }
 
@@ -3834,9 +4264,7 @@ impl WebProjectHosting for WebProjectWorkspace {
                 .map(|existing| existing.path.clone())
         });
         if let Some(existing) = duplicate {
-            if !borrowed {
-                let _ = entry.surface.host.close_shared(true, false);
-            }
+            let _ = entry.close_if_owned(true, false);
             return Err(frame_error(
                 "WEB_PROJECT_ALREADY_OPEN",
                 format!(
@@ -3958,7 +4386,7 @@ impl WebSurfaceRuntime {
     fn stopped() -> Self {
         Self {
             server: None,
-            host: "auto".to_owned(),
+            host: "127.0.0.1".to_owned(),
             port: 8737,
             address: None,
             workspace: Arc::new(WebProjectWorkspace::new()),
@@ -3993,10 +4421,26 @@ impl WebSurfaceRuntime {
             return Ok(self.state());
         }
         let projects: Arc<dyn WebProjectHosting> = self.workspace.clone();
+        // The embedded surface sits behind the host's relay (Turtle Shell on
+        // 10.8.0.1:8737). Unless the operator names an interface through
+        // OR_WEB_BIND, bind loopback only so the two never fight over the VPN
+        // address; an explicit host (for example from the Settings field) is
+        // still honoured.
+        let requested_host = host.trim();
+        let effective_host =
+            if requested_host.is_empty() || requested_host.eq_ignore_ascii_case("auto") {
+                std::env::var("OR_WEB_BIND")
+                    .ok()
+                    .map(|value| value.trim().to_owned())
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or_else(|| "127.0.0.1".to_owned())
+            } else {
+                requested_host.to_owned()
+            };
         let server = WebServer::start_with_projects(
             projects,
             &WebServerConfig {
-                host: host.clone(),
+                host: effective_host.clone(),
                 port,
                 bundle: web_bundle_root(),
             },
@@ -4010,7 +4454,7 @@ impl WebSurfaceRuntime {
         let bound = server.address().port();
         let address = reachable_address(&host, bound);
         self.server = Some(server);
-        self.host = host;
+        self.host = effective_host;
         self.port = bound;
         self.address = Some(address);
         Ok(self.state())
@@ -4044,15 +4488,41 @@ fn web_error(code: &str, message: &str) -> ProjectBridgeError {
 #[cfg(test)]
 mod tests {
     use super::{
-        FrameEncodeCache, FrameEncodeKey, FrameEncoding, encode_pcm_wav, preset_dimensions,
-        reachable_address, scale_bgra_premultiplied_to_rgb, scale_premultiplied_to_rgb,
-        scaled_content_hash, unpremultiply,
+        FrameEncodeCache, FrameEncodeKey, FrameEncoding, encode_pcm_wav, export_job_value,
+        preset_dimensions, reachable_address, scale_bgra_premultiplied_to_rgb,
+        scale_premultiplied_to_rgb, scaled_content_hash, unpremultiply,
     };
     use or_core::{MediaSourceRef, ProjectDocument, RationalTime, TimeRange};
     use or_media::{SnapshotQueue, SoftwareMediaDecoder};
     use or_runtime::{BudgetLimits, CancellationToken, RenderSnapshot, RuntimeBudgets};
     use or_web::PreviewPreset;
+    use or_web::WebProjectActions;
     use std::sync::Arc;
+
+    /// The remote export progress carries the measured frames-per-second rate
+    /// beside the frame counts, and omits it while no rate has been measured.
+    #[test]
+    fn the_remote_export_job_payload_carries_the_measured_rate() {
+        let view = |fps: Option<f32>| crate::api::views::ProjectExportJobView {
+            succeeded: true,
+            error_code: String::new(),
+            message: "Export status.".to_owned(),
+            job_id: "job-1".to_owned(),
+            state: "running".to_owned(),
+            progress_completed: Some(42),
+            progress_total: Some(300),
+            progress_fps: fps,
+            detail: None,
+            failure_message: None,
+        };
+        let running = export_job_value(view(Some(42.5)));
+        assert_eq!(running["job"]["progress"]["completed"], 42);
+        assert_eq!(running["job"]["progress"]["total"], 300);
+        assert_eq!(running["job"]["progress"]["fps"], 42.5);
+
+        let preparing = export_job_value(view(None));
+        assert!(preparing["job"]["progress"]["fps"].is_null());
+    }
 
     #[test]
     fn preview_wav_and_webm_opus_tiers_decode_to_clean_audible_one_second_audio() {
@@ -4350,5 +4820,49 @@ mod tests {
         assert_eq!(unpremultiply(0, 0, 0, 0), (0, 0, 0));
         // 128 premultiplied by half alpha is 64; doubling it is back to 128.
         assert_eq!(unpremultiply(64, 32, 16, 128), (128, 64, 32));
+    }
+
+    /// The folder import the browser reaches (`POST /api/media/folder`) must
+    /// not offer host metadata files, and a case-insensitive host must refuse
+    /// a pair that collides when letter case is folded.
+    #[test]
+    fn the_web_folder_listing_skips_host_metadata() {
+        let scratch = or_scratch::Scratch::new("web-folder-listing");
+        let folder = scratch.path().join("media-folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("Clip.mp4"), b"x").unwrap();
+        std::fs::write(folder.join("Thumbs.db"), b"x").unwrap();
+        std::fs::write(folder.join(".DS_Store"), b"x").unwrap();
+        std::fs::write(folder.join("._Clip.mp4"), b"x").unwrap();
+
+        // `create_project` installs the active platform (the same seam the
+        // packaged app uses), so `is_host_metadata_name` answers from the
+        // target adapter below.
+        let project_path = scratch.path().join("list-folder.orproj");
+        let handle = super::super::project::create_project(
+            project_path.to_string_lossy().into_owned(),
+            "Folder listing".to_owned(),
+        )
+        .expect("a new project");
+        let actions = super::SurfaceProjectActions { host: handle };
+        let listed = actions
+            .list_folder_paths(&folder.to_string_lossy())
+            .expect("the folder lists");
+        let paths: Vec<&str> = listed["paths"]
+            .as_array()
+            .expect("a paths array")
+            .iter()
+            .filter_map(|value| value.as_str())
+            .collect();
+        assert!(
+            paths.iter().any(|path| path.ends_with("Clip.mp4")),
+            "the real media file is listed: {paths:?}"
+        );
+        for noise in ["Thumbs.db", ".DS_Store", "._Clip.mp4"] {
+            assert!(
+                !paths.iter().any(|path| path.ends_with(noise)),
+                "host metadata {noise} must not be listed: {paths:?}"
+            );
+        }
     }
 }

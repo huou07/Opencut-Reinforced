@@ -52,6 +52,15 @@
     flt-text-editing-host textarea {
       pointer-events: auto !important;
     }
+    /* The Flutter canvas owns vertical transcript swipes. Keep Chrome Android
+       from turning a one-finger drag into pull-to-refresh or page scrolling;
+       editable inputs above keep touch-action: manipulation. */
+    flutter-view,
+    flt-glass-pane,
+    flt-scene-host {
+      touch-action: none;
+      overscroll-behavior: contain;
+    }
   </style>
 </head>
 <body>
@@ -60,6 +69,18 @@
       var vv = window.visualViewport;
       var lastInset = 0;
       var synthetic = false;
+      var baselineHeight = window.innerHeight || 0;
+      var baselineWidth = window.innerWidth || 0;
+      var pendingUpdate = false;
+      // Whether the previous geometry sample saw the soft keyboard covering
+      // the viewport. The open -> closed transition is the one moment the
+      // layout must return to its starting place, and on Android Chrome with
+      // `resizes-content` it is NOT guaranteed that the browser emits a
+      // `visualViewport` resize for it (it resizes the layout viewport, and
+      // Flutter's web engine only listens to the visualViewport). Tracking the
+      // transition lets `update()` always nudge the viewport once when the
+      // keyboard is gone, whatever event the browser chose to send.
+      var keyboardWasOpen = false;
 
       // Flutter's full-page embedding replaces the head viewport meta with its
       // own. Put interactive-widget=resizes-content back on whatever node it
@@ -96,6 +117,50 @@
         return hiddenBottom;
       }
 
+      function refreshBaseline() {
+        var width = window.innerWidth || baselineWidth;
+        var height = window.innerHeight || baselineHeight;
+        if (width !== baselineWidth || baselineHeight <= 0) {
+          baselineWidth = width;
+          baselineHeight = height;
+          return;
+        }
+        // The address bar hiding/showing changes innerHeight by a few dozen
+        // pixels without a width change. When no editable is focused there is
+        // no keyboard to confuse, so track the new height in both directions;
+        // that keeps a stale baseline from leaving an old inset behind.
+        if (!activeElementIsEditable()) {
+          baselineHeight = height;
+          return;
+        }
+        // While typing, interactive-widget=resizes-content shrinks
+        // innerHeight for the keyboard, so only accept growth (address bar
+        // hiding), never the keyboard-driven shrink.
+        if (height > baselineHeight && (!vv || vv.height >= height - 2)) {
+          baselineHeight = height;
+        }
+      }
+
+      function keyboardClosedGeometry(vvHeight) {
+        var inner = window.innerHeight || 0;
+        var visible = vvHeight > 0 ? vvHeight : inner;
+        return baselineHeight > 0 &&
+          (inner >= baselineHeight - 2 || visible >= baselineHeight - 4);
+      }
+
+      // True while the soft keyboard (or its suggestion row) covers part of
+      // the viewport: the layout or the visual viewport is shorter than the
+      // resting baseline, and pinch-zoom is not in play.
+      function keyboardIsOpen() {
+        if (baselineHeight <= 0) return false;
+        if (vv && vv.scale > 1.05) return false;
+        var inner = window.innerHeight || 0;
+        var vvHeight = vv ? vv.height : inner;
+        var vvTop = vv ? vv.offsetTop : 0;
+        return inner < baselineHeight - 4 ||
+          (vvTop + vvHeight) < baselineHeight - 4;
+      }
+
       function currentInset() {
         var docElement = document.documentElement;
         var layoutHeight = docElement && docElement.clientHeight > 0
@@ -104,6 +169,10 @@
         var vvHeight = vv ? vv.height : layoutHeight;
         var vvTop = vv ? vv.offsetTop : 0;
         var vvScale = vv ? vv.scale : 1;
+        // The keyboard closing (including Android Back after an IME
+        // composition) must clear a stale layout/viewport delta even when the
+        // input never receives a blur event.
+        if (keyboardClosedGeometry(vvHeight)) return 0;
         return computeHiddenBottom(layoutHeight, vvTop, vvHeight, vvScale);
       }
 
@@ -192,12 +261,58 @@
       function update() {
         if (synthetic) return;
         ensureInteractiveWidget();
+        // Sample "was the keyboard covering us" BEFORE refreshBaseline(), so a
+        // baseline that was captured while the keyboard was up cannot hide the
+        // open -> closed transition we are about to detect.
+        var isOpen = keyboardIsOpen();
+        var wasOpen = keyboardWasOpen;
+        keyboardWasOpen = isOpen;
+        refreshBaseline();
         var previous = lastInset;
         var inset = currentInset();
         publishInset(inset);
         if (inset <= 0) {
           var moved = resetPageOffset();
-          if (previous > 0 || moved) notifyViewportOnce();
+          // The keyboard just went away: whatever the browser did (or forgot
+          // to do) with resize events, Flutter's engine must hear one resize
+          // so it recomputes `physicalSize` / `viewInsets` from the settled
+          // viewport instead of keeping the keyboard-lifted geometry.
+          if (previous > 0 || moved || wasOpen) notifyViewportOnce();
+        }
+      }
+
+      // Called from Dart after the chat composer submits a prompt. The
+      // composer has just cleared its text, which can leave Android Chrome in
+      // a state where the soft keyboard is dismissed but neither the page
+      // offset nor Flutter's cached viewport geometry is reconciled (the
+      // layout stays lifted until the keyboard is opened and closed again).
+      // Re-run the geometry pass and, when no keyboard is covering the page,
+      // reset the scroll offset and always nudge the viewport.
+      function reconcileKeyboardGeometry() {
+        if (synthetic) return;
+        var isOpen = keyboardIsOpen();
+        keyboardWasOpen = isOpen;
+        refreshBaseline();
+        var inset = currentInset();
+        publishInset(inset);
+        if (inset <= 0 && !isOpen) {
+          resetPageOffset();
+          notifyViewportOnce();
+        }
+      }
+      window.__orReconcileKeyboard = reconcileKeyboardGeometry;
+
+      function scheduleUpdate() {
+        if (pendingUpdate) return;
+        pendingUpdate = true;
+        var flush = function () {
+          pendingUpdate = false;
+          update();
+        };
+        if (window.requestAnimationFrame) {
+          window.requestAnimationFrame(flush);
+        } else {
+          Promise.resolve().then(flush);
         }
       }
 
@@ -228,10 +343,25 @@
       window.addEventListener('resize', onViewportEvent, { passive: true });
       window.addEventListener('scroll', onViewportEvent, { passive: true });
       window.addEventListener('focusout', onViewportEvent, true);
-      window.addEventListener('orientationchange', onViewportEvent, {
+      window.addEventListener('orientationchange', function () {
+        baselineHeight = window.innerHeight || 0;
+        baselineWidth = window.innerWidth || 0;
+        scheduleUpdate();
+      }, { passive: true });
+      window.addEventListener('pageshow', onViewportEvent);
+      // IME composition, paste and Android's Back-to-dismiss do not always
+      // emit blur or a final visualViewport resize. Listen to the editing
+      // events and reconcile geometry on the next frame.
+      window.addEventListener('input', scheduleUpdate, true);
+      window.addEventListener('beforeinput', scheduleUpdate, true);
+      window.addEventListener('compositionstart', scheduleUpdate, true);
+      window.addEventListener('compositionend', scheduleUpdate, true);
+      window.addEventListener('focusin', scheduleUpdate, true);
+      window.addEventListener('focusout', scheduleUpdate, true);
+      window.addEventListener('blur', scheduleUpdate, true);
+      window.addEventListener('orientationchange', scheduleUpdate, {
         passive: true,
       });
-      window.addEventListener('pageshow', onViewportEvent);
       document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'visible') update();
       });
@@ -244,6 +374,8 @@
       window.addEventListener('keydown', onGlobalKey, { passive: true });
 
       window.__orKeyboardInset = 0;
+      update();
+      if (vv) vv.addEventListener('resize', scheduleUpdate, { passive: true });
     })();
   </script>
   <script src="flutter_bootstrap.js" async></script>

@@ -13,7 +13,7 @@ use or_render::RenderAdapterInfo;
 use super::views::ProjectBridgeError;
 
 /// One H.264 encoder this build carries and what the open probe found.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct EncoderProbeView {
     pub name: String,
     /// The linked FFmpeg carries it.
@@ -25,14 +25,14 @@ pub struct EncoderProbeView {
 }
 
 /// One decoder this build carries.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct DecoderProbeView {
     pub name: String,
     pub present: bool,
 }
 
 /// The encoder an export job will open, and why.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct EncodingPlanView {
     pub profile: String,
     /// "quality" or "speed": what the profile spends by default.
@@ -46,7 +46,7 @@ pub struct EncodingPlanView {
 }
 
 /// The machine facts the performance decision reads.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct PerformanceReportView {
     pub cpu_arch: String,
     pub logical_cores: u32,
@@ -231,7 +231,7 @@ impl MachineProfileView {
 /// Web Settings page through the same JSON shape on `/api/machine/profile`.
 pub fn machine_profile() -> MachineProfileView {
     crate::platform::install_active_platform();
-    let profile = crate::platform::ensure_machine_profile();
+    let profile = crate::platform::ensure_machine_profile_with_encoders();
     MachineProfileView::from_profile(profile)
 }
 
@@ -304,7 +304,7 @@ pub fn export_size_bound_with_settings(
 /// preview is broken.
 pub fn performance_report() -> PerformanceReportView {
     crate::platform::install_active_platform();
-    let profile = crate::platform::ensure_machine_profile();
+    let profile = crate::platform::ensure_machine_profile_with_encoders();
     let preferred_backend = crate::preview::graphics_preference();
     let candidates = or_media::probe_h264_encoders();
     let plans = PerformanceProfile::ALL

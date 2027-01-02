@@ -1,24 +1,28 @@
 # Frozen legacy OS-boundary debt. Per-file maximum counts for
-# #[cfg(...target_os...)] / cfg!(...target_os...) and LD_LIBRARY_PATH.
+# #[cfg(...target_os...)] / cfg!(...) (also cfg(windows), cfg(unix),
+# cfg(target_family = ...)) and LD_LIBRARY_PATH.
 # Every row carries one of three labels:
 #   legitimate-leaf        audio/wgpu/Flutter-bridge platform gating/leaf
 #   awaiting-mac-win-host  legacy macOS/Windows branch untouched this round
 #   tool-script-linux      build/CI/packaging scripts using Linux loader env
 # New or increased sites fail scripts/check_os_boundary.py. Lower only.
 # path cfg_target_os ld_library_path label
-crates/or_app_bridge/src/android_media_io.rs 1 0 legitimate-leaf
-crates/or_app_bridge/src/api/effect_library.rs 1 0 legitimate-leaf
-crates/or_app_bridge/src/api/mod.rs 1 0 legitimate-leaf
-crates/or_app_bridge/src/api/project.rs 11 0 legitimate-leaf
-crates/or_app_bridge/src/api/project_preview.rs 2 0 legitimate-leaf
-crates/or_app_bridge/src/api/project_tracking.rs 2 0 legitimate-leaf
+crates/or_app_bridge/src/api/project.rs 3 0 legitimate-leaf
+crates/or_app_bridge/src/api/project_preview.rs 1 0 legitimate-leaf
+crates/or_app_bridge/src/api/project_tracking.rs 11 0 legitimate-leaf
 crates/or_app_bridge/src/api/views.rs 2 0 legitimate-leaf
 crates/or_app_bridge/src/lib.rs 2 0 legitimate-leaf
-crates/or_app_bridge/src/preview.rs 1 0 legitimate-leaf
+crates/or_app_bridge/src/preview.rs 4 0 legitimate-leaf
+crates/or_audio/src/lib.rs 2 0 legitimate-leaf
 crates/or_cli/tests/commands.rs 0 1 tool-script-linux
-crates/or_ipc/src/server.rs 7 0 awaiting-mac-win-host
-crates/or_media/tests/software_decode.rs 2 0 awaiting-mac-win-host
-crates/or_media/tests/software_export.rs 3 0 awaiting-mac-win-host
+crates/or_ipc/src/client.rs 11 0 legitimate-leaf
+crates/or_ipc/src/lib.rs 1 0 legitimate-leaf
+crates/or_ipc/src/server.rs 25 0 legitimate-leaf
+crates/or_media/src/decoder.rs 13 0 legitimate-leaf
+crates/or_media/src/encoder.rs 1 0 legitimate-leaf
+crates/or_media/src/gif.rs 2 0 legitimate-leaf
+crates/or_media/src/lib.rs 3 0 legitimate-leaf
+crates/or_platform/src/lib.rs 13 0 legitimate-leaf
 flatpak/launcher.sh 0 3 tool-script-linux
 scripts/acceptance.sh 0 3 tool-script-linux
 scripts/bench_export.py 0 2 tool-script-linux

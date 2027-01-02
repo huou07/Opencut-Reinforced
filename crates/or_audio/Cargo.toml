@@ -7,8 +7,10 @@ license.workspace = true
 
 [dependencies]
 or_core = { path = "../or_core" }
+or_platform = { path = "../or_platform" }
 or_runtime = { path = "../or_runtime" }
-ort = "=2.0.0-rc.13"
+# See or_media/Cargo.toml: same `ort` prebuilt selection and guarded DirectML EP.
+ort = { version = "=2.0.0-rc.13", features = ["directml", "lax-feature-matching"] }
 realfft = "3"
 
 [target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]

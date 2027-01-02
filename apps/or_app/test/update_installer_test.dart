@@ -34,6 +34,23 @@ void main() {
   );
 
   test(
+    'a Flatpak bundle explains the flatpak step instead of the Debian one',
+    () async {
+      final installer = UpdateInstaller(
+        platform: _host(linux: true),
+        exitApp: (_) {},
+      );
+      final result = await installer.install(
+        File('/tmp/Opencut-Reinforced-0.1.9-x86_64.flatpak'),
+      );
+      expect(result.installed, isFalse);
+      expect(result.restartRequired, isFalse);
+      expect(result.message, contains('flatpak install --user'));
+      expect(result.message, isNot(contains('package manager')));
+    },
+  );
+
+  test(
     'a Windows setup program runs silently and asks for a restart',
     () async {
       final calls = <String>[];
@@ -89,6 +106,114 @@ void main() {
     await expectLater(
       installer.install(File('/tmp/notes.txt')),
       throwsA(isA<GithubReleaseException>()),
+    );
+  });
+
+  test(
+    'a disk image install strips quarantine and verifies the signature',
+    () async {
+      final calls = <String>[];
+      final home = await Directory.systemTemp.createTemp('or-home-');
+      addTearDown(() => home.delete(recursive: true));
+      final installer = UpdateInstaller(
+        platform: _host(macos: true, home: home.path),
+        runner: (program, arguments) async {
+          calls.add('$program ${arguments.join(' ')}');
+          if (program == 'hdiutil' && arguments.first == 'attach') {
+            final mount = arguments[arguments.indexOf('-mountpoint') + 1];
+            Directory('$mount/Opencut Reinforced.app').createSync();
+          }
+          if (program == 'xattr' && arguments.first == '-p') {
+            return ProcessResult(0, 0, '0081;00000000;Safari;', '');
+          }
+          return ProcessResult(0, 0, '', '');
+        },
+        startDetached: (_, _) async {},
+        exitApp: (_) {},
+      );
+      final result = await installer.install(
+        File('${Directory.systemTemp.path}/Opencut.dmg'),
+      );
+      expect(result.installed, isTrue);
+      final dittoIndex = calls.indexWhere((call) => call.startsWith('ditto '));
+      final stripIndex = calls.indexWhere(
+        (call) => call.startsWith('xattr -dr com.apple.quarantine '),
+      );
+      final verifyIndex = calls.indexWhere(
+        (call) => call.startsWith('codesign --verify --deep --strict '),
+      );
+      expect(dittoIndex, greaterThanOrEqualTo(0));
+      expect(stripIndex, greaterThan(dittoIndex));
+      expect(verifyIndex, greaterThan(stripIndex));
+      expect(result.message, contains('ad-hoc'));
+      expect(result.message.toLowerCase(), contains('right-click'));
+    },
+  );
+
+  test(
+    'no quarantine attribute means no xattr removal, still verified',
+    () async {
+      final calls = <String>[];
+      final home = await Directory.systemTemp.createTemp('or-home-');
+      addTearDown(() => home.delete(recursive: true));
+      final installer = UpdateInstaller(
+        platform: _host(macos: true, home: home.path),
+        runner: (program, arguments) async {
+          calls.add('$program ${arguments.join(' ')}');
+          if (program == 'hdiutil' && arguments.first == 'attach') {
+            final mount = arguments[arguments.indexOf('-mountpoint') + 1];
+            Directory('$mount/Opencut Reinforced.app').createSync();
+          }
+          if (program == 'xattr' && arguments.first == '-p') {
+            return ProcessResult(0, 1, '', 'No such xattr');
+          }
+          return ProcessResult(0, 0, '', '');
+        },
+        startDetached: (_, _) async {},
+        exitApp: (_) {},
+      );
+      await installer.install(File('${Directory.systemTemp.path}/Opencut.dmg'));
+      expect(
+        calls.where((call) => call.startsWith('xattr -dr')),
+        isEmpty,
+        reason: 'nothing to remove when the attribute is absent',
+      );
+      expect(
+        calls.any(
+          (call) => call.startsWith('codesign --verify --deep --strict '),
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  test('a copied bundle whose signature fails to verify is refused', () async {
+    final home = await Directory.systemTemp.createTemp('or-home-');
+    addTearDown(() => home.delete(recursive: true));
+    final installer = UpdateInstaller(
+      platform: _host(macos: true, home: home.path),
+      runner: (program, arguments) async {
+        if (program == 'hdiutil' && arguments.first == 'attach') {
+          final mount = arguments[arguments.indexOf('-mountpoint') + 1];
+          Directory('$mount/Opencut Reinforced.app').createSync();
+        }
+        if (program == 'codesign') {
+          return ProcessResult(0, 1, '', 'code object is not signed at all');
+        }
+        return ProcessResult(0, 0, '', '');
+      },
+      startDetached: (_, _) async {},
+      exitApp: (_) {},
+    );
+    await expectLater(
+      installer.install(File('${Directory.systemTemp.path}/Opencut.dmg')),
+      throwsA(
+        isA<GithubReleaseException>().having(
+          (error) => error.message,
+          'message',
+          contains('signature could not be verified'),
+        ),
+      ),
     );
   });
 

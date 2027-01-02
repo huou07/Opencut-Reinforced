@@ -42,6 +42,19 @@ pub(super) fn matte_cache_key(group: &str, fingerprint: u64) -> String {
     format!("{group}|{fingerprint:016x}")
 }
 
+/// Drops every cached matte cutout (process-wide, up to 160 MB) when a project
+/// closes: the entries are keyed by decoded-frame fingerprint, not by project,
+/// so they would otherwise outlive the session that produced them.
+pub(super) fn clear_matte_cache() {
+    let Ok(mut state) = matte_cache().lock() else {
+        return;
+    };
+    state.entries.clear();
+    state.order.clear();
+    state.preview_samples.clear();
+    state.bytes = 0;
+}
+
 pub(super) fn insert_matte_cache(key: String, shared: std::sync::Arc<Vec<u8>>) {
     let Ok(mut state) = matte_cache().lock() else {
         return;

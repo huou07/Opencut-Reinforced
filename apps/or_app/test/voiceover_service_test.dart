@@ -21,6 +21,23 @@ class _NoEspeakHost extends HostPlatform {
   }) => null;
 }
 
+class _NoEspeakFlatpakHost extends HostPlatform {
+  const _NoEspeakFlatpakHost({required super.environment})
+    : super(
+        isWindows: false,
+        isMacOS: false,
+        isLinux: true,
+        executablePath: '/app/opencut-reinforced/or_app',
+        flatpakInfoPresent: true,
+      );
+
+  @override
+  String? findExecutable(
+    String name, {
+    Iterable<String> extraDirectories = const [],
+  }) => null;
+}
+
 Uint8List pcmWav({
   required int sampleRate,
   required int channels,
@@ -200,4 +217,29 @@ void main() {
       ),
     );
   });
+
+  test(
+    'a Flatpak host without espeak-ng points at the local engine, not apt',
+    () async {
+      final service = VoiceoverService(
+        platform: const _NoEspeakFlatpakHost(
+          environment: {'HOME': '/home/user', 'PATH': '/app/bin:/usr/bin'},
+        ),
+      );
+      await expectLater(
+        service.listVoices(),
+        throwsA(
+          isA<VoiceoverException>().having(
+            (error) => error.message,
+            'message',
+            allOf(
+              contains('VieNeu'),
+              isNot(contains('sudo apt')),
+              isNot(contains('espeak-ng on Linux')),
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }

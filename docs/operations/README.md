@@ -21,6 +21,7 @@ contract; the contract is in [specs/](../specs/README.md).
 | Name and purpose | When to read | Filepath |
 |---|---|---|
 | Local gate — the checks that run on the owner's machines, what CI no longer replaces, and the bundle transport that puts three hosts on one commit | You are deciding what to run before pushing, or comparing the three hosts at one commit | `docs/operations/local-gate.md` |
+| GitHub Release — zero-build CI: build at home, verify the draft on fresh GitHub runners with `or test`, publish on three green jobs | You are cutting or verifying a release | `docs/operations/github-release.md` |
 | Local macOS — build, run, check, measure commands and host traps | You are building or running the app on this Mac, or measuring performance here | `docs/operations/local-macos.md` |
 | Local lab — per-host access, GPU GUI sessions, benchmark, build, package and install commands for the three machines | You are working on Debian or Windows, or repeating a host workflow a receipt records | `docs/operations/local-lab.md` |
 | UI harness — driving the real app by semantics and reading artifacts | You are proving a user-visible behaviour or debugging an interaction | `docs/operations/ui-harness.md` |

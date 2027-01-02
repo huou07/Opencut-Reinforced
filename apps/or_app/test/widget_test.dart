@@ -45,6 +45,7 @@ import 'package:or_app/screens/settings_screen.dart';
 import 'package:or_app/shell/app_navigation.dart';
 import 'package:or_app/shell/app_top_bar.dart';
 import 'package:or_app/shell/or_shortcuts.dart';
+import 'package:or_app/updates/resource_center.dart';
 import 'package:or_app/widgets/or_widgets.dart';
 
 void main() {
@@ -1148,14 +1149,20 @@ void main() {
   });
 
   testWidgets(
-    'local caption action explains when the packaged runtime is absent',
+    'local caption action offers the speech runtime install when it is absent',
     (tester) async {
       _setViewport(tester, const Size(1440, 900));
       final gateway = _FakeProjectGateway()
         ..initialMedia = [_audioMediaFixture('media-audio', '/tmp/music.wav')];
       final picker = _FakeProjectPicker()
         ..savePath = '/tmp/transcription.orproj';
-      await _mount(tester, gateway: gateway, picker: picker);
+      final installer = _FakeSpeechRuntimeService(onInstall: () async {});
+      await _mount(
+        tester,
+        gateway: gateway,
+        picker: picker,
+        resourceCenterService: installer,
+      );
       await _createProject(tester, 'Transcription');
 
       await tester.tap(find.byKey(const ValueKey('media-actions-media-audio')));
@@ -1165,13 +1172,62 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      // Instead of a dead-end sentence, the caption flow offers the
+      // one-click speech-runtime install.
       expect(
-        find.text(
-          'Local caption generation is not included in this installation.',
-        ),
+        find.byKey(const ValueKey('speech-runtime-install-dialog')),
         findsOneWidget,
       );
+      expect(
+        find.byKey(const ValueKey('speech-runtime-install-confirm')),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(installer.calls, 0);
       expect(gateway.startTranscriptionCalls, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'installing the speech runtime from the caption dialog continues without restart',
+    (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+      final gateway = _FakeProjectGateway()
+        ..initialMedia = [_audioMediaFixture('media-audio', '/tmp/music.wav')];
+      final picker = _FakeProjectPicker()
+        ..savePath = '/tmp/transcription.orproj';
+      final installer = _FakeSpeechRuntimeService(
+        onInstall: () async => gateway.transcriptionProviderAvailable = true,
+      );
+      await _mount(
+        tester,
+        gateway: gateway,
+        picker: picker,
+        resourceCenterService: installer,
+      );
+      await _createProject(tester, 'Transcription');
+
+      await tester.tap(find.byKey(const ValueKey('media-actions-media-audio')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('media-generate-captions-media-audio')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('speech-runtime-install-confirm')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(installer.calls, 1);
+      // The host recognises the installed runtime without a restart, so the
+      // flow moved on to the model chooser rather than dead-ending.
+      expect(find.text('Speech model'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('speech-model-runtime-missing')),
+        findsNothing,
+      );
       expect(tester.takeException(), isNull);
     },
   );
@@ -1504,6 +1560,64 @@ void main() {
         find.byKey(
           const ValueKey('speech-model-download-whisper-small-multilingual'),
         ),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'the speech model picker installs a missing runtime inline and refreshes',
+    (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+      final gateway = _FakeProjectGateway();
+      final picker = _FakeProjectPicker()
+        ..savePath = '/tmp/speech-model-inline-install.orproj';
+      final installer = _FakeSpeechRuntimeService(
+        onInstall: () async => gateway.transcriptionProviderAvailable = true,
+      );
+      await _mount(
+        tester,
+        gateway: gateway,
+        picker: picker,
+        resourceCenterService: installer,
+      );
+      await _createProject(tester, 'Speech model inline install');
+
+      await tester.tap(find.byKey(const ValueKey('editor-tool-audio')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('tool-speech-model')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('tool-speech-model')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('speech-model-runtime-missing')),
+        findsOneWidget,
+      );
+      final installButton = find.byKey(
+        const ValueKey('speech-model-install-runtime'),
+      );
+      expect(installButton, findsOneWidget);
+      await tester.tap(installButton);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('speech-runtime-install-confirm')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(installer.calls, 1);
+      // The catalogue was refreshed, so the download action is now offered.
+      expect(
+        find.byKey(
+          const ValueKey('speech-model-download-whisper-small-multilingual'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('speech-model-runtime-missing')),
         findsNothing,
       );
       expect(tester.takeException(), isNull);
@@ -19056,6 +19170,126 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('a burst of project_changed events refreshes once at a time', (
+    tester,
+  ) async {
+    // Ten edits announced while the first refresh is still in flight used to
+    // start ten overlapping refreshes, each re-reading the whole timeline: the
+    // isolate stayed busy and several copies of the timeline were alive at once
+    // (measured 2026-12-29 on Minh hoạ về AI: ~20 MB RSS per edit and
+    // 450–1000 ms per /api/command). The shell now keeps one event-driven
+    // refresh in flight and folds later announcements into one follow-up.
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()..savePath = '/tmp/burst.orproj';
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      editorSettingsStore: _editorSettings(),
+    );
+    await _createProject(tester, 'Burst');
+    final session = gateway.lastSession!;
+    final summaryBefore = gateway.summaryCalls;
+    final tracksBefore = gateway.timelineTracksCalls;
+    final revisionBefore = session.view.revision;
+    for (var index = 1; index <= 10; index++) {
+      session.view = _copyView(
+        session.view,
+        name: 'Edit $index',
+        revision: revisionBefore + BigInt.from(index),
+        dirty: true,
+      );
+      session.emit('project_changed');
+    }
+    await tester.pumpAndSettle();
+    final summaryDelta = gateway.summaryCalls - summaryBefore;
+    final tracksDelta = gateway.timelineTracksCalls - tracksBefore;
+    expect(
+      summaryDelta,
+      lessThanOrEqualTo(3),
+      reason:
+          'ten announcements in one burst must coalesce into at most one '
+          'refresh plus one follow-up (saw $summaryDelta summary reads)',
+    );
+    expect(
+      tracksDelta,
+      lessThanOrEqualTo(3),
+      reason:
+          'timeline tracks must not be re-read per announcement ($tracksDelta)',
+    );
+    expect(
+      session.view.name,
+      'Edit 10',
+      reason: 'the follow-up refresh lands on the newest revision',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'a project refresh does not re-request a preview that is already ready',
+    (tester) async {
+      // Every edit re-reads the media page; the preview queue used to be handed
+      // the whole page again, so one edit re-requested and re-read every
+      // thumbnail (measured 2026-12-29 on Minh hoạ về AI: ~50 PNG decodes per
+      // edit, RSS +20 MB per edit). A ready preview of the same kind is kept.
+      _setViewport(tester, const Size(1440, 900));
+      final png = await _tinyPngBytes();
+      final gateway = _FakeProjectGateway()
+        ..initialMedia = [_mediaFixture('kept-video', '/tmp/kept.mp4')]
+        ..artifactRequestResponses['kept-video:thumbnail'] =
+            const ProjectMediaArtifactRequest(
+              mediaId: 'kept-video',
+              kind: ProjectMediaArtifactKind.thumbnail,
+              state: ProjectMediaArtifactRequestState.ready,
+              cacheKey: 'kept-thumbnail',
+            )
+        ..artifactResponses['kept-thumbnail'] = ProjectMediaArtifact(
+          bytes: png,
+          mimeType: 'image/png',
+        );
+      final picker = _FakeProjectPicker()
+        ..savePath = '/tmp/preview-kept.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Preview Kept');
+
+      expect(gateway.thumbnailRequests, 1);
+      expect(gateway.mediaPreviewReads, 1);
+      expect(
+        find.byKey(const ValueKey('media-preview-image-kept-video')),
+        findsOneWidget,
+      );
+
+      final session = gateway.lastSession!;
+      session.view = _copyView(
+        session.view,
+        name: 'Renamed',
+        revision: session.view.revision + BigInt.one,
+        dirty: true,
+      );
+      session.emit('project_changed');
+      await tester.pumpAndSettle();
+
+      expect(
+        gateway.thumbnailRequests,
+        1,
+        reason:
+            'the ready preview must survive a project refresh instead of '
+            'being requested again',
+      );
+      expect(
+        gateway.mediaPreviewReads,
+        1,
+        reason: 'a kept preview must not be read from the cache again',
+      );
+      expect(
+        find.byKey(const ValueKey('media-preview-image-kept-video')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 double _contrastRatio(Color foreground, Color background) {
@@ -19269,6 +19503,10 @@ Future<void> _mount(
   /// settling against a progress indicator that is supposed to be there never
   /// settles. Every other lane keeps the default.
   bool settle = true,
+
+  /// The speech-runtime installer the caption flow reaches. Defaults to the
+  /// real service; the lanes about a missing runtime pass a stub.
+  ResourceCenterService? resourceCenterService,
 }) async {
   await tester.pumpWidget(
     OrApp(
@@ -19290,9 +19528,30 @@ Future<void> _mount(
       workspaceReader: workspaceReader,
       catalogueLookup: catalogueLookup ?? ((_) async => null),
       assistantController: assistantController,
+      resourceCenterService:
+          resourceCenterService ?? const ResourceCenterService(),
     ),
   );
   if (settle) await tester.pumpAndSettle();
+}
+
+/// A speech-runtime installer that records the call and lets the lane decide
+/// what the host reports afterwards.
+class _FakeSpeechRuntimeService extends ResourceCenterService {
+  _FakeSpeechRuntimeService({required this.onInstall});
+
+  final Future<void> Function() onInstall;
+  int calls = 0;
+
+  @override
+  Future<void> installSpeechRuntimeForPanel({
+    void Function(int received, int total)? onProgress,
+  }) async {
+    calls++;
+    onProgress?.call(1, 4);
+    onProgress?.call(4, 4);
+    await onInstall();
+  }
 }
 
 /// Editor preferences a test owns instead of the user's real settings file.

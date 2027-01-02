@@ -79,6 +79,36 @@ re-serves its last retained frame when a later update is not ready yet. Read-onl
 expectations: preview never mutates the project and preview/export parity is
 covered by the lane tests and measured frames.
 
+## Runtime memory, decoder sessions and 3D preview targets (2026-12-28)
+
+- **Decoders charge their own pictures.** A frame-threaded FFmpeg video decoder
+  keeps a picture per worker thread plus its delay/reference pictures outside
+  every `VideoFrame` the crate returns. The decode budget (`MACHINE_DECODE_BYTES`,
+  256 MiB) used to count only the returned frames, so 32 ffv1 + 8 h264 preview
+  threads sat at ~1.4 GB anonymous with the budget mostly free. Each
+  `VideoDecodeSession` now takes a byte-only lease (`ResourceBudget::try_acquire_bytes`,
+  no in-flight frame slot) for `frame_thread_picture_bytes(width, height, format,
+  threads, delay, references)` when it opens, and drops it with the session.
+- **Idle sessions are evicted by the budget.** Before opening a new decoder the
+  preview runtime retires the least-recently-used cached sessions until the
+  remaining pools fit the budget (keeping the two hot layers). Preview play
+  `Features clone` dropped from 48 to 24 `av:*` threads and peak RSS from
+  1234 MB to ~1040 MB; `One final showcase` from 1223 MB to ~970 MB (median of
+  the same 30 s play + 40-point scrub on Xvfb, release build).
+- **Pause releases GPU frame targets.** `PreviewRuntime::pause` (when it really
+  stopped playback) invalidates the in-flight generation, takes the render lock
+  and calls `RenderDevice::release_frame_pools` (compositor pool + 3D target
+  sets), keeping content caches (meshes, parsed scenes). On `One final showcase`
+  GEM idle/play/after-stop went 170/219/332 MB (Round 1) → 138/187/236 MB.
+- **3D preview targets.** `Scene3dTargets` keeps one pooled set per key
+  (`SCENE3D_TARGET_CACHE_MAX_SETS = 1`, was 2). The zero-copy texture sink
+  (interactive preview) skips the CPU readback buffer; the shadow map stays
+  bound for the main pass. The render device requests
+  `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES` when the adapter advertises it, so
+  desktop preview uses 2x MSAA (half the MSAA colour/depth attachments) while
+  export stays at 4x; adapters without the feature keep 4x preview. `.orproj`
+  format and the exported picture are unchanged.
+
 ## Evidence
 
 The desktop path is exercised by the semantic UI harness (`scripts/or_ui.py`) and

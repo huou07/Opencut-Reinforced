@@ -11,10 +11,11 @@ use ffmpeg::{
 };
 use ffmpeg_the_third as ffmpeg;
 use or_core::ExportQuality;
+#[cfg(not(windows))]
+use std::io::ErrorKind;
 use std::{
     collections::VecDeque,
     fs,
-    io::ErrorKind,
     path::{Path, PathBuf},
     sync::{atomic::Ordering, mpsc},
     thread,
@@ -236,6 +237,13 @@ fn hardware_device_type(name: &str) -> Option<ffmpeg::sys::AVHWDeviceType> {
     use ffmpeg::sys::AVHWDeviceType;
     match name {
         "h264_nvenc" | "hevc_nvenc" | "av1_nvenc" => Some(AVHWDeviceType::CUDA),
+        // Intel Quick Sync: FFmpeg selects the D3D11VA/QSV device it needs;
+        // `av_hwdevice_ctx_create(QSV)` reports whether this machine has the
+        // Intel driver/runtime without opening the encoder.
+        "h264_qsv" | "hevc_qsv" | "av1_qsv" => Some(AVHWDeviceType::QSV),
+        // AMD AMF runs on D3D11; a D3D11VA device is the same D3D11 device
+        // context the AMF runtime consumes.
+        "h264_amf" | "hevc_amf" | "av1_amf" => Some(AVHWDeviceType::D3D11VA),
         _ => None,
     }
 }
@@ -253,6 +261,14 @@ fn hardware_device_available(name: &str) -> bool {
     if device_type == ffmpeg::sys::AVHWDeviceType::CUDA {
         static CUDA: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         return *CUDA.get_or_init(|| hardware_device_available_uncached(device_type));
+    }
+    if device_type == ffmpeg::sys::AVHWDeviceType::QSV {
+        static QSV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        return *QSV.get_or_init(|| hardware_device_available_uncached(device_type));
+    }
+    if device_type == ffmpeg::sys::AVHWDeviceType::D3D11VA {
+        static D3D11: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        return *D3D11.get_or_init(|| hardware_device_available_uncached(device_type));
     }
     hardware_device_available_uncached(device_type)
 }
@@ -418,11 +434,17 @@ fn pick_h264_encoder(plan: &or_core::ExportEncodingPlan) -> Result<H264Pick, Exp
 /// telling a person to switch to the format they had already chosen. Driven on this
 /// host with `--profile webm --short-side 20000`.
 fn encoder_open_error(container: &str, encoder: &str, error: ffmpeg::Error) -> ExportEncodeError {
+    let fallback_hint = if encoder == "h264_videotoolbox" {
+        " This LGPL macOS build carries no libx264, so H.264 has no software fallback: \
+         export WebM (VP9, software) or HEVC (hevc_videotoolbox) instead."
+    } else {
+        ""
+    };
     ExportEncodeError(format!(
         "{container} could not be encoded here: the {encoder} encoder did not open \
          ({error}). The plan picked it, so this is the encoder failing at the \
          export's own size or settings, not a missing one; Settings -> \
-         Performance lists what this machine opened. Choose a smaller delivery \
+         Performance lists what this machine opened.{fallback_hint} Choose a smaller delivery \
          size, or another format, if the file matters more than the shape."
     ))
 }
@@ -643,6 +665,12 @@ fn is_vaapi_encoder(name: &str) -> bool {
     matches!(name, "h264_vaapi" | "hevc_vaapi" | "av1_vaapi")
 }
 
+/// Whether an encoder name is a hardware encoder lane.
+///
+/// Media Foundation (`h264_mf`/`hevc_mf`) is deliberately NOT in this list:
+/// every Windows install carries a software MFT and `h264_mf` opens there too.
+/// An MF entry is hardware only when the runtime probe proved a hardware MFT
+/// (`EncoderProbeEntry::hardware`); see `entry_is_hardware`.
 fn is_hardware_encoder(name: &str) -> bool {
     is_vaapi_encoder(name)
         || matches!(
@@ -650,20 +678,108 @@ fn is_hardware_encoder(name: &str) -> bool {
             "h264_nvenc"
                 | "hevc_nvenc"
                 | "av1_nvenc"
+                | "h264_qsv"
+                | "hevc_qsv"
+                | "av1_qsv"
+                | "h264_amf"
+                | "hevc_amf"
+                | "av1_amf"
                 | "h264_videotoolbox"
                 | "hevc_videotoolbox"
-                | "h264_mf"
-                | "hevc_mf"
+                | "prores_videotoolbox"
         )
+}
+
+/// Whether a probe entry is a hardware lane for this host: vendor hardware
+/// paths plus an MF entry that the probe proved opened on a hardware MFT.
+fn entry_is_hardware(entry: &or_platform::EncoderProbeEntry) -> bool {
+    is_hardware_encoder(&entry.encoder) || entry.hardware
+}
+
+/// The pixel format the encoder reads for one codec/bit-depth lane.
+///
+/// VideoToolbox takes the same NV12 (8-bit) / P010LE (10-bit) frames VAAPI and
+/// NVENC do; feeding it planar YUV420P was a silent quality/decode mismatch.
+fn hardware_source_format(name: &str, bit_depth: u8) -> format::Pixel {
+    match name {
+        "hevc_vaapi" | "hevc_nvenc" | "hevc_videotoolbox" | "av1_vaapi" | "av1_nvenc"
+        | "hevc_qsv" | "av1_qsv" | "hevc_amf" | "av1_amf" | "hevc_mf" => {
+            if bit_depth >= 10 {
+                format::Pixel::P010LE
+            } else {
+                format::Pixel::NV12
+            }
+        }
+        // H.264 hardware lanes on Windows take NV12 (8-bit) / P010 (10-bit).
+        // VideoToolbox h264 keeps its historical YUV420P input; VAAPI uploads
+        // through its own pool.
+        "h264_qsv" | "h264_amf" | "h264_mf" => {
+            if bit_depth >= 10 {
+                format::Pixel::P010LE
+            } else {
+                format::Pixel::NV12
+            }
+        }
+        "libx265" | "libsvtav1" | "libaom-av1" => {
+            if bit_depth >= 10 {
+                format::Pixel::YUV420P10LE
+            } else {
+                format::Pixel::YUV420P
+            }
+        }
+        _ => format::Pixel::YUV420P,
+    }
 }
 
 fn hardware_encoder_max_dimension(name: &str) -> u32 {
     match name {
-        "h264_vaapi" | "h264_nvenc" | "h264_videotoolbox" | "h264_mf" => 4096,
-        "hevc_vaapi" | "hevc_nvenc" => 8192,
-        "av1_vaapi" | "av1_nvenc" => 8192,
+        "h264_vaapi" | "h264_nvenc" | "h264_videotoolbox" | "h264_mf" | "h264_qsv" | "h264_amf" => {
+            4096
+        }
+        "hevc_vaapi" | "hevc_nvenc" | "hevc_videotoolbox" | "hevc_qsv" | "hevc_amf" | "hevc_mf" => {
+            8192
+        }
+        "av1_vaapi" | "av1_nvenc" | "av1_qsv" | "av1_amf" => 8192,
         _ => 0,
     }
+}
+
+/// The numeric profile id the ProRes encoders (`prores` and
+/// `prores_videotoolbox`) take for a settings string.
+fn prores_profile_number(prores_profile: &str) -> &'static str {
+    match prores_profile {
+        "proxy" | "422_proxy" => "0",
+        "lt" | "422_lt" => "1",
+        "422" | "standard" => "2",
+        "4444" => "4",
+        "4444xq" => "5",
+        "hq" | "422_hq" => "3",
+        _ => "3",
+    }
+}
+
+/// Whether VideoToolbox ProRes opens for this profile on a 64x64 `p210le`
+/// frame. The hardware encoder refuses some profiles at encode time, so the
+/// choice is made by opening it, not by its presence; a failure here falls back
+/// to the software `prores` encoder.
+fn prores_videotoolbox_opens(prores_profile: &str) -> bool {
+    let Some(encoder) = codec::encoder::find_by_name("prores_videotoolbox") else {
+        return false;
+    };
+    let Ok(mut context) = codec::context::Context::new_with_codec(encoder)
+        .encoder()
+        .video()
+    else {
+        return false;
+    };
+    context.set_width(64);
+    context.set_height(64);
+    context.set_format(format::Pixel::P210LE);
+    context.set_time_base(ffmpeg::Rational::new(1, 30));
+    context.set_frame_rate(Some(ffmpeg::Rational::new(30, 1)));
+    let mut options = Dictionary::new();
+    options.set("profile", prores_profile_number(prores_profile));
+    context.open_as_with(encoder, options).is_ok()
 }
 
 fn encoder_accepts_pixel_format(name: &str, pixel_format: format::Pixel) -> bool {
@@ -767,10 +883,10 @@ fn compute_export_capability() -> ExportCapability {
         .as_deref()
         .is_some_and(|name| table_supports_pixel(name, 10));
     let h264_10bit_hardware =
-        h264.is_some_and(|name| is_hardware_encoder(name) && table_supports_pixel(name, 10));
+        h264.is_some_and(|name| table_entry_is_hardware(name) && table_supports_pixel(name, 10));
     let h265_10bit_hardware = h265
         .as_deref()
-        .is_some_and(|name| is_hardware_encoder(name) && table_supports_pixel(name, 10));
+        .is_some_and(|name| table_entry_is_hardware(name) && table_supports_pixel(name, 10));
     let vp9_10bit = table_supports_pixel("libvpx-vp9", 10);
     let av1_10bit = av1
         .as_deref()
@@ -790,15 +906,12 @@ fn compute_export_capability() -> ExportCapability {
         }
     });
     let h265_max_dimension = h265.as_deref().map_or(0, |name| match name {
-        "hevc_vaapi" | "hevc_nvenc" => 8192,
+        "hevc_vaapi" | "hevc_nvenc" | "hevc_videotoolbox" => 8192,
         _ => 0,
     });
     ExportCapability {
         h264_encoder: h264.map(str::to_owned),
-        h264_hardware: matches!(
-            h264,
-            Some("h264_videotoolbox" | "h264_nvenc" | "h264_mf" | "h264_vaapi")
-        ),
+        h264_hardware: h264.is_some_and(table_entry_is_hardware),
         mp4_available: h264.is_some() && aac && mp4_muxer,
         webm_available: vp9 && webm_muxer,
         lossless_available: lossless && matroska_muxer,
@@ -838,6 +951,18 @@ fn compute_export_capability() -> ExportCapability {
 /// hardware MFT. Reporting `present` and `opens` separately lets the settings
 /// surface say "carried, but this machine cannot open it" instead of offering
 /// an encoder that would fail on its first frame.
+/// The H.264 candidate names that opened (8-bit) on this machine, in the
+/// host adapter's preference order. Used by lanes that need to know whether a
+/// canvas below the Media Foundation floor has any H.264 lane at all.
+#[cfg(test)]
+pub(crate) fn probed_h264_encoders() -> Vec<&'static str> {
+    h264_encoder_candidates()
+        .iter()
+        .copied()
+        .filter(|name| table_supports_pixel(name, 8))
+        .collect()
+}
+
 pub fn probe_h264_encoders() -> Vec<or_core::EncoderCandidate> {
     encoder_probe_table()
         .entries
@@ -849,10 +974,19 @@ pub fn probe_h264_encoders() -> Vec<or_core::EncoderCandidate> {
                 None
             } else if entry.encoder == "h264_vaapi" {
                 Some("the VAAPI device or its frame pool did not open".to_owned())
-            } else if matches!(
-                entry.encoder.as_str(),
-                "h264_nvenc" | "h264_videotoolbox" | "h264_mf"
-            ) {
+            } else if entry.encoder == "h264_videotoolbox" {
+                // The LGPL macOS bundle links no libx264, so a VideoToolbox
+                // H.264 open failure cannot fall back to a CPU H.264 encoder.
+                // Name the formats that do work on this Mac.
+                Some(
+                    "VideoToolbox H.264 did not open; this LGPL build carries no libx264,                      so export WebM (VP9) or HEVC instead"
+                        .to_owned(),
+                )
+            } else if entry.encoder.contains("_nvenc")
+                || entry.encoder.contains("_qsv")
+                || entry.encoder.contains("_amf")
+                || entry.encoder.contains("_mf")
+            {
                 Some("the device this encoder needs did not open".to_owned())
             } else {
                 Some("the encoder did not open on this machine".to_owned())
@@ -861,8 +995,10 @@ pub fn probe_h264_encoders() -> Vec<or_core::EncoderCandidate> {
                 name: entry.encoder.clone(),
                 present: entry.present,
                 opens,
-                hardware: is_hardware_encoder(&entry.encoder),
+                hardware: entry_is_hardware(entry),
                 note,
+                opens_10bit: entry.opens_10bit,
+                max_dimension: entry.max_dimension,
             }
         })
         .collect()
@@ -906,6 +1042,10 @@ fn compute_encoder_probe_table() -> or_platform::EncoderProbeTable {
     let vendor_for = |name: &str| -> Option<GpuVendor> {
         if name.contains("nvenc") {
             Some(GpuVendor::Nvidia)
+        } else if name.contains("qsv") {
+            Some(GpuVendor::Intel)
+        } else if name.contains("amf") {
+            Some(GpuVendor::Amd)
         } else {
             None
         }
@@ -913,6 +1053,10 @@ fn compute_encoder_probe_table() -> or_platform::EncoderProbeTable {
     let device_for = |name: &str| -> Option<String> {
         if name.contains("nvenc") {
             Some("cuda".to_owned())
+        } else if name.contains("qsv") {
+            Some("qsv".to_owned())
+        } else if name.contains("amf") {
+            Some("d3d11va".to_owned())
         } else if name.contains("vaapi") {
             vaapi_device.clone()
         } else {
@@ -934,9 +1078,7 @@ fn compute_encoder_probe_table() -> or_platform::EncoderProbeTable {
                     };
                     opens_10bit = encoder_accepts_pixel_format(name, format::Pixel::P010LE)
                         || encoder_accepts_pixel_format(name, format::Pixel::YUV420P10LE);
-                } else if hardware_device_type(name) == Some(ffmpeg::sys::AVHWDeviceType::CUDA)
-                    && !hardware_device_available(name)
-                {
+                } else if hardware_device_type(name).is_some() && !hardware_device_available(name) {
                     opens_8bit = false;
                     opens_10bit = false;
                 } else {
@@ -944,6 +1086,12 @@ fn compute_encoder_probe_table() -> or_platform::EncoderProbeTable {
                     opens_10bit = probe_supports_pixel(name, true);
                 }
             }
+            // Media Foundation (`*_mf`) always has a software MFT on Windows;
+            // the probe does not label it hardware until a hardware-MFT signal
+            // is proven (measured 2026-11 on the Windows host: forcing
+            // hw_encoding=1 produced a broken stream and the software MFT
+            // answered, so an open is not a hardware verdict).
+            let hardware = present && !name.contains("_mf") && is_hardware_encoder(name);
             entries.push(EncoderProbeEntry {
                 encoder: (*name).to_owned(),
                 codec: codec_name.to_owned(),
@@ -953,6 +1101,7 @@ fn compute_encoder_probe_table() -> or_platform::EncoderProbeTable {
                 opens_8bit,
                 opens_10bit,
                 max_dimension: hardware_encoder_max_dimension(name),
+                hardware,
             });
         }
     };
@@ -976,6 +1125,11 @@ fn table_entry(name: &str) -> Option<&'static or_platform::EncoderProbeEntry> {
         .entries
         .iter()
         .find(|entry| entry.encoder == name)
+}
+
+/// Whether the probe table says `name` runs on hardware on this host.
+fn table_entry_is_hardware(name: &str) -> bool {
+    table_entry(name).is_some_and(entry_is_hardware)
 }
 
 fn table_supports_pixel(name: &str, bit_depth: u8) -> bool {
@@ -1624,13 +1778,21 @@ impl FfmpegExportWriter {
                     let max = hardware_encoder_max_dimension(&candidate.name);
                     if max > 0 && (width > max || height > max) {
                         candidate.opens = false;
-                        candidate.note = Some(format!(
-                            "{} accepts at most {max}x{max} here and this export is {width}x{height}; using a software fallback",
-                            candidate.name
-                        ));
+                        candidate.note = Some(if candidate.name == "h264_videotoolbox" {
+                            format!(
+                                "h264_videotoolbox accepts at most {max}x{max} here and this export is \
+                                 {width}x{height}; this LGPL build carries no libx264, so export \
+                                 WebM (VP9) or HEVC (hevc_videotoolbox) instead"
+                            )
+                        } else {
+                            format!(
+                                "{} accepts at most {max}x{max} here and this export is {width}x{height}; using a software fallback",
+                                candidate.name
+                            )
+                        });
                     }
                     if bit_depth >= 10
-                        && is_hardware_encoder(&candidate.name)
+                        && table_entry_is_hardware(&candidate.name)
                         && !table_supports_pixel(&candidate.name, 10)
                     {
                         candidate.opens = false;
@@ -1644,22 +1806,40 @@ impl FfmpegExportWriter {
                             Some("hevc_vaapi")
                         } else if table_supports_pixel("hevc_nvenc", 10) {
                             Some("hevc_nvenc")
+                        } else if table_supports_pixel("hevc_videotoolbox", 10) {
+                            Some("hevc_videotoolbox")
                         } else {
                             None
                         };
                         let suggestion = if let Some(name) = hevc_name {
                             format!("; use H.265/HEVC 10-bit for GPU encoding ({name})")
+                        } else if candidate.name == "h264_videotoolbox" {
+                            "; this LGPL build carries no libx264, so export WebM (VP9) instead"
+                                .to_owned()
                         } else {
                             String::new()
                         };
-                        candidate.note = Some(format!(
-                            "no 10-bit H.264 profile on this host — libx264 encodes 10-bit on \
-                             the CPU (about 1.5x slower){suggestion}"
-                        ));
+                        candidate.note = Some(if candidate.name == "h264_videotoolbox" {
+                            format!(
+                                "no 10-bit H.264 encoder on this host — VideoToolbox H.264 is \
+                                 8-bit only{suggestion}"
+                            )
+                        } else {
+                            format!(
+                                "no 10-bit H.264 profile on this host — libx264 encodes 10-bit on \
+                                 the CPU (about 1.5x slower){suggestion}"
+                            )
+                        });
                     }
                 }
-                let mut plan =
-                    or_core::plan_h264_encoding(performance, preferred_h264_encoder, &candidates);
+                let mut plan = or_core::plan_h264_encoding_for(
+                    performance,
+                    preferred_h264_encoder,
+                    &candidates,
+                    bit_depth,
+                    width,
+                    height,
+                );
                 notes.extend(plan.notes.clone());
                 let mut pick = pick_h264_encoder(&plan)?;
                 let mut name = pick.encoder.name().to_owned();
@@ -1679,9 +1859,7 @@ impl FfmpegExportWriter {
                             // The one runtime safety net: the frozen hardware lane
                             // failed on this job (device lost/profile refused), so go
                             // straight to the software lane chosen in MachineProfile.
-                            let fallback = crate::machine_profile()
-                                .software_encoder_for("h264", bit_depth)
-                                .unwrap_or_else(|| "libx264".to_owned());
+                            let fallback = crate::software_encoder_fallback("h264", bit_depth);
                             eprintln!(
                                 "OR_ENCODE_FALLBACK h264 {name} failed at runtime ({error}); using {fallback}"
                             );
@@ -1731,23 +1909,7 @@ impl FfmpegExportWriter {
                         ));
                         continue;
                     }
-                    let source_format = match name {
-                        "hevc_vaapi" | "hevc_nvenc" | "av1_vaapi" | "av1_nvenc" => {
-                            if bit_depth >= 10 {
-                                format::Pixel::P010LE
-                            } else {
-                                format::Pixel::NV12
-                            }
-                        }
-                        "libx265" | "libsvtav1" | "libaom-av1" => {
-                            if bit_depth >= 10 {
-                                format::Pixel::YUV420P10LE
-                            } else {
-                                format::Pixel::YUV420P
-                            }
-                        }
-                        _ => format::Pixel::YUV420P,
-                    };
+                    let source_format = hardware_source_format(name, bit_depth);
                     if !table_supports_pixel(name, bit_depth) {
                         notes.push(format!(
                             "{name} did not open for {bit_depth}-bit {source_format:?}"
@@ -1786,15 +1948,7 @@ impl FfmpegExportWriter {
                             } else {
                                 "av1"
                             };
-                            let fallback = crate::machine_profile()
-                                .software_encoder_for(codec_name, bit_depth)
-                                .unwrap_or_else(|| {
-                                    if codec_name == "hevc" {
-                                        "libx265".to_owned()
-                                    } else {
-                                        "libsvtav1".to_owned()
-                                    }
-                                });
+                            let fallback = crate::software_encoder_fallback(codec_name, bit_depth);
                             eprintln!(
                                 "OR_ENCODE_FALLBACK {codec_name} {name} failed at runtime ({error}); using {fallback}"
                             );
@@ -1824,8 +1978,8 @@ impl FfmpegExportWriter {
                 encoding_plan = Some(or_core::ExportEncodingPlan {
                     profile: performance,
                     h264_encoder: Some(name.clone()),
-                    hardware: is_hardware_encoder(&name),
-                    software: !is_hardware_encoder(&name),
+                    hardware: table_entry_is_hardware(&name),
+                    software: !table_entry_is_hardware(&name),
                     fallback: fallback_reason,
                     notes: notes.clone(),
                 });
@@ -1854,20 +2008,42 @@ impl FfmpegExportWriter {
                 (encoder, "ffv1".to_owned(), format::Pixel::BGRA, None)
             }
             FfmpegExportProfile::ProresMovPcmS16le => {
-                let encoder = codec::encoder::find_by_name("prores").ok_or_else(|| {
-                    ExportEncodeError("linked FFmpeg has no ProRes encoder".to_owned())
-                })?;
                 let prores_profile = settings
                     .prores_profile
                     .as_deref()
                     .unwrap_or("hq")
                     .to_ascii_lowercase();
-                let source_format = if prores_profile == "4444" {
-                    format::Pixel::YUVA444P10LE
+                let software = codec::encoder::find_by_name("prores").ok_or_else(|| {
+                    ExportEncodeError("linked FFmpeg has no ProRes encoder".to_owned())
+                })?;
+                // Apple Silicon's VideoToolbox ProRes is the hardware lane for
+                // the 4:2:2 profiles; it takes p210le (the 4:2:2 10-bit packed
+                // format) and uses the same numeric profile option. The 4:4:4
+                // profiles keep the software encoder: VideoToolbox ProRes does
+                // not carry the alpha channel `4444` is chosen for, so a 4444
+                // export through it would silently lose transparency.
+                let is_4444 = matches!(prores_profile.as_str(), "4444" | "4444xq");
+                let hardware = if is_4444 || !prores_videotoolbox_opens(&prores_profile) {
+                    None
                 } else {
-                    format::Pixel::YUV422P10LE
+                    codec::encoder::find_by_name("prores_videotoolbox")
                 };
-                (encoder, "prores".to_owned(), source_format, None)
+                match hardware {
+                    Some(encoder) => (
+                        encoder,
+                        "prores_videotoolbox".to_owned(),
+                        format::Pixel::P210LE,
+                        None,
+                    ),
+                    None => {
+                        let source_format = if is_4444 {
+                            format::Pixel::YUVA444P10LE
+                        } else {
+                            format::Pixel::YUV422P10LE
+                        };
+                        (software, "prores".to_owned(), source_format, None)
+                    }
+                }
             }
         };
         let video_scaler = if pixel_format == format::Pixel::BGRA {
@@ -2096,6 +2272,16 @@ impl FfmpegExportWriter {
                 };
                 options_dict.set("profile", profile_name);
                 options_dict.set("vendor", "fmpg");
+            }
+            "prores_videotoolbox" => {
+                // The VideoToolbox ProRes encoder takes the same numeric
+                // profile option (0..5) as the software one.
+                let prores_profile = settings
+                    .prores_profile
+                    .as_deref()
+                    .unwrap_or("hq")
+                    .to_ascii_lowercase();
+                options_dict.set("profile", prores_profile_number(&prores_profile));
             }
             _ => {}
         }
@@ -3375,6 +3561,30 @@ fn append_converted(output: &frame::Audio, channels: usize, destination: &mut Ve
 #[cfg(test)]
 mod capability_tests {
     use super::describe_export_capability;
+    use super::{format, hardware_encoder_max_dimension, hardware_source_format};
+
+    #[test]
+    fn hevc_videotoolbox_reads_nv12_and_p010_and_accepts_8k() {
+        assert_eq!(hardware_encoder_max_dimension("hevc_videotoolbox"), 8192);
+        assert_eq!(hardware_encoder_max_dimension("h264_videotoolbox"), 4096);
+        assert_eq!(
+            hardware_source_format("hevc_videotoolbox", 8),
+            format::Pixel::NV12
+        );
+        assert_eq!(
+            hardware_source_format("hevc_videotoolbox", 10),
+            format::Pixel::P010LE
+        );
+        assert_eq!(
+            hardware_source_format("h264_videotoolbox", 8),
+            format::Pixel::YUV420P
+        );
+        assert_eq!(
+            hardware_source_format("libx265", 10),
+            format::Pixel::YUV420P10LE
+        );
+        assert_eq!(hardware_source_format("libx265", 8), format::Pixel::YUV420P);
+    }
 
     /// "10-bit hardware" is a strictly stronger claim than "10-bit exists".
     ///
@@ -3386,6 +3596,7 @@ mod capability_tests {
     /// chosen encoder is software never claims hardware 10-bit.
     #[test]
     fn hardware_10bit_is_never_claimed_without_10bit() {
+        crate::install_test_host();
         let capability = describe_export_capability();
         if capability.h264_10bit_hardware {
             assert!(capability.h264_10bit);
@@ -3739,8 +3950,10 @@ impl SwsScaler {
             }
             let source_pixel: ffmpeg::sys::AVPixelFormat = format::Pixel::RGBA.into();
             let destination_pixel: ffmpeg::sys::AVPixelFormat = destination.into();
-            (*context).flags = ffmpeg::sys::SwsFlags::BILINEAR.0;
-            (*context).threads = i32::try_from(sws_scale_threads()).unwrap_or(8);
+            (*context).flags = ffmpeg::sys::SwsFlags::BILINEAR.0 as _;
+            // `SwsContext.threads` is `i32` in some bindings and `u32` in
+            // others; `as _` takes the field's own type.
+            (*context).threads = sws_scale_threads() as _;
             (*context).src_w = width as i32;
             (*context).src_h = height as i32;
             (*context).dst_w = width as i32;
@@ -4100,7 +4313,11 @@ fn is_again(error: ffmpeg::Error) -> bool {
     };
     #[cfg(windows)]
     {
-        errno == 11
+        // `Error::Other { errno }` carries `AVUNERROR(AVERROR(e))` = the POSIX
+        // errno `e` FFmpeg produced (EAGAIN here). Rust's `io::Error` maps raw
+        // 11 to ERROR_BAD_FORMAT on Windows, so compare through FFmpeg's
+        // `AVERROR(EAGAIN)` constant instead of a raw number.
+        ffmpeg::sys::AVERROR(libc::EAGAIN) == ffmpeg::sys::AVERROR(errno)
     }
     #[cfg(not(windows))]
     {
@@ -4178,7 +4395,17 @@ mod quality_tests {
     #[test]
     fn the_candidate_list_keeps_the_software_floor() {
         let candidates = super::h264_encoder_candidates();
-        assert!(candidates.contains(&"libx264"));
+        assert!(!candidates.is_empty());
+        if candidates.contains(&"libx264") {
+            return;
+        }
+        // The Windows LGPL bundle carries no libx264: its H.264 lanes are the
+        // vendor hardware family plus Media Foundation (the OS safety net),
+        // with VP9/AV1 as the universal software fallback.
+        assert_eq!(
+            candidates,
+            &["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf"]
+        );
     }
 
     #[test]
@@ -4225,6 +4452,7 @@ mod quality_tests {
 
     #[test]
     fn the_described_profiles_match_the_encoders_this_build_links() {
+        crate::install_test_host();
         let capability = describe_export_capability();
         // Every shipped build links the lossless pair, so an empty row is a
         // packaging regression rather than a host difference.

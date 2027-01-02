@@ -1,9 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path_provider/path_provider.dart';
-
 import '../support/atomic_file.dart';
+import '../support/host_platform.dart';
 
 /// Whether the first-run panel has been dismissed.
 ///
@@ -28,7 +27,7 @@ class WelcomeState {
 
 class WelcomeStore {
   WelcomeStore({Future<Directory> Function()? supportDirectory})
-    : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
+    : _supportDirectory = supportDirectory ?? defaultSupportDirectory;
 
   final Future<Directory> Function() _supportDirectory;
   Future<void> _pending = Future<void>.value();

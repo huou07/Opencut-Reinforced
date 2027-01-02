@@ -1,20 +1,174 @@
 # Linux — platform notes
 
-Last reviewed: 2026-12-20
+Last reviewed: 2027-01-04
 
 Scope: what is specific to running and shipping Opencut Reinforced on Linux
 (Debian/Ubuntu amd64 as the release target) — toolchain, `.deb` and Flatpak
 packaging, the Vulkan/VAAPI backend, the headless GPU session model and the known
 environment gaps. Commands are in [operations/local-lab.md](../operations/local-lab.md).
+Layering and the adapter contract are in
+[architecture/os-adapter-layering.md](../architecture/os-adapter-layering.md).
+
+- **Adapter `or_os_adapter_deb_x86`.** Owns the XDG paths (`opencut-reinforced`
+  data/cache roots, `io.github.huou07.or_app` app-support root), `$ORIGIN`
+  rpath, VAAPI/NVENC candidates, `/dev/dri` hints, `ip -4` VPN discovery
+  (`wg*`/`tun*`/`tailscale*`/`zt*`), `$XDG_RUNTIME_DIR`/`/tmp` socket base,
+  `/proc`+`/sys` machine planner and glibc `malloc_trim`. It honours
+  `OR_DATA_ROOT`/`OR_CACHE_ROOT` (folder itself) through the shared contract
+  defaults, and its optional-tool search includes `~/.local/bin` and
+  `~/.cargo/bin` (like the macOS adapter) so tools installed per-user are found
+  when the app is launched from the desktop without a shell PATH.
+- **Data roots and overrides.** `HostPlatform.appSupportDirectory` and Rust
+  `app_support_root()` both resolve `$XDG_DATA_HOME/io.github.huou07.or_app` (or
+  `OR_DATA_ROOT` when set); `appDataDirectory` / `app_data_root()` stay
+  `opencut-reinforced` for speech-runtime/Models compatibility. `OR_CACHE_ROOT`
+  overrides the cache root; Dart stores default through
+  `defaultSupportDirectory()` (no direct `getApplicationSupportDirectory()`
+  call sites).
+- **Host metadata + case guard.** `or_os_adapter_deb_x86` skips the shared host
+  metadata set (`.DS_Store`, AppleDouble `._*`, `Thumbs.db`, `desktop.ini`,
+  `$RECYCLE.BIN`, `System Volume Information`, …) through
+  `is_host_metadata_name()` in the desktop folder picker, the web
+  `POST /api/media/folder` listing and migrations. Linux is case-sensitive,
+  so the APFS/NTFS case-collision seam returns no pairs.
+- **ONNX execution provider.** `onnx_execution_provider()` answers `Cpu` (the
+  default); `or_media::matting` and `or_audio::beats` register the CPU
+  provider only.
+- **Web surface bind policy (shared).** `or_web::resolve_web_bind_addresses`
+  accepts only loopback or an address of a **named VPN interface on this host**
+  (the Linux relay `wg*`/`tun*`); wildcards, LAN and public addresses are
+  refused even through `OR_WEB_BIND`. Keep the WireGuard relay on a named
+  interface (`wg0`/`tun0`/`tailscale0`), never a hand-typed LAN address.
 
 ## What is Linux-specific
 
+- **One build command: `or build deb`.** The Linux target's build profile
+  (`crates/or_cli/src/commands/build.rs`) owns the adapter (`or_os_adapter_deb_x86`),
+  the codec matrix (VAAPI, NVENC, GPL `libx264`/`libx265`, `libsvtav1`, VP9,
+  ProRes, FFV1, `tiff`/`exr`), the `$ORIGIN`/`$ORIGIN/lib` RUNPATH rule,
+  `check_app_bundle.py --platform linux` and the `.deb` (+ `.flatpak`) packaging.
+  `or build deb --plan` prints that profile; `--dry-run` fails fast when a
+  mandatory tool is missing or the FFmpeg prefix (the GPL build) lacks a codec.
+  `scripts/or_build_and_test.py deb` builds then runs `or test linux` on a fresh
+  staged install without touching `~/OR Projects` / `~/backups`. Do not glue
+  FFmpeg/Flutter/deb commands by hand — run the verb.
 - **Backends.** Vulkan through `wgpu` on the Intel UHD 770 (Mesa). H.264 encoding
-  prefers VAAPI, then NVENC, then `libx264`.
+  prefers VAAPI, then NVENC, then `libx264`. AV1 export is `libsvtav1` (static,
+  BSD-3-Clause, built by `scripts/build_desktop_export_codecs.sh linux`) plus the
+  runtime-probed `av1_vaapi`/`av1_nvenc` lanes; a host whose GPU lacks AV1 still
+  exports AV1 on the software lane, like the Windows package.
 - **Packaging.** The `.deb` installs to `/opt/opencut-reinforced` and links
   `libva` against the system library rather than a bundled driver generation. The
   Linux build links x264 (GPL-2.0-or-later), which is why GPL text ships only with
-  that package.
+  that package. `scripts/package_linux_deb.sh` runs `scripts/sanitize_bundle_paths.py`
+  on the staged copy: it strips every builder home (`/home/<user>`, `/Users/<user>`)
+  found **in the payload itself**, not only the caller's `$HOME` — the local
+  packaged lane runs the build step with `HOME` pointing at a sandbox
+  (`apps/or_app/build/local-lanes/deb-home`), so passing `$HOME` alone left
+  `/home/<builder>` in FFmpeg libraries, `libapp.so` and the plugin `.so` files in
+  the 2026-12-30 package. The sanitiser also rewrites any ELF RUNPATH that leaves
+  the payload to `$ORIGIN` (libraries in `lib/`) or `$ORIGIN/lib` (top-level
+  programs): the Flutter plugin `.so` files carried the build-tree
+  `.../flutter/ephemeral` path and `libdartjni.so` an absolute JDK path, both gone
+  on a clean machine. The packaging script refuses to build a package that still
+  matches `/(home|Users)/<name>/` or carries a non-`$ORIGIN` RUNPATH.
+  `libdartjni.so` (transitive Android-only `jni` package native asset) is shipped
+  unused on Linux; its `NEEDED libjvm.so` is resolved nowhere on a clean machine
+  (it never was, with or without the JDK path) and nothing in the Linux app
+  loads it. It is now dropped from the Linux build itself
+  (`apps/or_app/linux/CMakeLists.txt` removes `jni` from `FLUTTER_FFI_PLUGIN_LIST`
+  and skips `libdartjni` in the install loop) and both packaging scripts remove it
+  from the staged copy and fail if any ELF still needs `libjvm.so`;
+  `scripts/check_app_bundle.py --platform linux` refuses a bundle that carries the
+  asset or a `libjvm.so` dependency.
+- **Desktop GUI startup without a D-Bus session (step 3, 2026-12-30).** The
+  desktop window normally keeps using `GtkApplication` (`g_application_register`);
+  GTK's startup opens the `org.freedesktop.portal.Settings` proxy synchronously,
+  and on this host (session bus at `/run/user/1000/bus` but no portal/a11y
+  service) the window appeared after 25.2 s and `/api/health` after 50.7 s. When
+  `DBUS_SESSION_BUS_ADDRESS` is empty or names an address that cannot connect
+  (`g_bus_get_sync` fails immediately — a bare Xvfb, a container, a stale
+  socket), `my_application_local_command_line` now takes the same no-D-Bus path
+  `--headless-web` uses: `NO_AT_BRIDGE=1`, bus pointed at `unix:path=/dev/null`,
+  `gtk_init`, a plain `GtkWindow` and its own `GMainLoop`. It is a connection
+  check, **not** a short timeout probe: a reachable bus always stays on
+  `GtkApplication` (single-instance/D-Bus registration intact on a desktop whose
+  portal activates late). Measured: window 25.2 s → 0.2 s without
+  `DBUS_SESSION_BUS_ADDRESS`; `--headless-web` stays ~1 s.
+- **Current local release (2026-12-31, same commit as the macOS `.dmg`).**
+  `.deb` `0.1.33+<short>` and the `.flatpak`
+  from the same bundle; installed and smoke-tested after backing up
+  `/opt/opencut-reinforced`, one `or_app --headless-web` restarted on
+  `127.0.0.1:8737` (`ts-server` `10.8.0.1:8737`), `agent-workspace` installed
+  in host-backed and `--headless-web` modes, `OR_WEB_BIND` LAN/wildcard
+  refused. Receipt:
+  [evidence/2026-12/31/clean-machine-release-parity.md](../evidence/2026-12-31/clean-machine-release-parity.md).
+- **Flatpak (self-distributed, alongside the `.deb`).** The 2026-12-30 audit
+  found a hand-built 0.1.29 Flatpak without the bundled Whisper engine and a
+  CI-built `.deb` that never staged `data/web`; `package_linux_flatpak.sh` now
+  requires the same release payload as the `.deb` (`data/web`, `or`,
+  `whisper-cli`, `or-whisper-provider`, plus the FFmpeg/app files and licences),
+  and `package_linux_deb.sh` enforces them when `OR_REQUIRE_RELEASE_PAYLOAD=1`
+  (the release lane sets it). `desktop-release.yml` builds the web editor,
+  stages it, packages both packages from the one staged bundle and publishes the
+  Flatpak (name `Opencut-Reinforced-<version>-x86_64.flatpak`). The manifest
+  grants `--filesystem=home`, `/media` and `/run/media` (plus `--device=dri`,
+  pulseaudio, network): OR owns a project as a folder (`media/` beside a schema-22
+  `.orproj`, `imports/`, `.or-recovery`, atomic save temp + rename), and the file
+  portal's `/run/user/<uid>/doc/<id>/` mount is a single document where sibling
+  folders cannot be created. Flathub trade-off: `--filesystem=home` needs a
+  justification there. **The ACP harness is not started from the sandbox**: it is
+  a host program with the user's credentials, host Node/runtime and the local IPC
+  bridge (`/tmp` is private inside Flatpak), so `or_platform::is_flatpak_sandbox()`
+  is detected and the Assistant says truthfully that it needs the `.deb` build
+  (same boundary as macOS App Sandbox, ADR 0009; `flatpak-spawn --host` was not
+  chosen because it needs `--talk-name=org.freedesktop.Flatpak` and a host `or`
+  still could not reach the sandbox's IPC socket). Inside Flatpak the updater
+  ranks `.flatpak` first and `UpdateInstaller` prints the `flatpak install --user`
+  hint instead of the `.deb` package-manager one. The speech runtime is installed
+  atomically on both surfaces (staging folder beside `speech-runtime`, verified,
+  then renamed over the old tree; a failed install restores the old runtime and
+  leaves no staging folder).
+  **Step 2 (2026-12-30).** `uv` lookup was already right on both paths
+  (`or_web::tts::find_program` checks PATH then `$HOME/.local/bin` /
+  `$HOME/.cargo/bin`; Dart `HostPlatform.findExecutable` checks PATH then
+  `$HOME/.local/bin`) — pinned by tests (`uv_bootstrapped_into_home_local_bin_is_found_without_restart`,
+  `uv bootstrapped into ~/.local/bin is found without restarting`). VieNeu TTS no
+  longer needs `git`: when it is missing the engine is fetched as the GitHub
+  source archive with `curl` + `tar --strip-components=1` (Dart uses
+  `HttpClient` + `tar`); engine folders live under
+  `app_support_root/tts/<id>` on both Dart and Rust, with a one-time migration
+  from the old `opencut-reinforced/tts/<id>` folder. A model or engine counts as
+  installed only with `pyproject.toml` + `.venv`. Speech-runtime helpers are
+  re-resolved on every `provider_available` question (and `pyproject`+`.venv` for
+  the engine), so the caption dialog's one-click "Install speech runtime" (also
+  in the model picker) continues into the flow without a restart unless the app
+  was bundled without the runtime; the AI matting models download from the
+  catalog's `source` URL (size + SHA-256 verified, atomic) while the beat model
+  (project page, not a file) stays install-from-file; espeak-ng (1.51, source
+  module) is bundled so the Flatpak system voice works and no `sudo apt install`
+  hint is shown inside the sandbox. Companion "Set up here" in Flatpak stops
+  before spawning when the command needs node/pip/git/apt: the refusal names the
+  tool and points to the host install / `.deb` build. `/api/transcription/models`
+  with no project now answers `409 WEB_NO_PROJECT` instead of
+  `503 TRANSCRIPTION_UNAVAILABLE`; the Flatpak read-only app-tree warning is gone
+  (the Sandbox row still reports the sandbox). **Step 4 (2026-12-30):** a
+  no-`git` VieNeu install unpacks the tarball into a staging folder, checks
+  `pyproject.toml`, then moves the tree into the engine folder (a truncated
+  archive leaves the folder untouched; tests in `or_web::tts::archive_tests` and
+  `local_tts_tarball_install_test.dart`), and the `.deb` now declares
+  `Recommends: espeak-ng` for voiceover parity with the Flatpak. Beat This!
+  small0 stays install-from-file with a reason: upstream publishes PyTorch
+  checkpoints only and no public ONNX export matches OR's pinned SHA-256 — the
+  panel says why and offers **Open source page** + **Install from file…**.
+  **What was run where:** the `.deb`
+  clean install was run end to end on this host (see
+  [reference/quality.md](../reference/quality.md)); the Flatpak bundle was built
+  and its payload inspected (no `libdartjni.so`/`libjvm.so`, `filesystems=home;/media;/run/media;`,
+  `bin/espeak-ng`, `share/espeak-ng-data/en_dict`, Whisper, `data/web`, `or`) but
+  **no `flatpak run` was possible here** (`bwrap`: `CapEff=0`), so all in-sandbox
+  flows remain unit/static-tested and wait for a host/CI with `bwrap`
+  namespaces.
 - **GPU session.** Evidence that claims GPU behaviour needs a real compositor:
   headless Weston on the UHD 770. `xvfb-run` with `LIBGL_ALWAYS_SOFTWARE=1` is a
   software path and must never be presented as GPU evidence.

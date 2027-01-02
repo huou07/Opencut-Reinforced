@@ -58,6 +58,7 @@ class _PerformancePanelState extends State<PerformancePanel> {
   /// caller that keeps the old settings (a test double, a store that failed to
   /// save) must not make the panel offer the same fingerprint on every frame.
   String? _recordedFingerprint;
+  bool _manualOverride = false;
 
   @override
   void initState() {
@@ -79,6 +80,9 @@ class _PerformancePanelState extends State<PerformancePanel> {
   /// Saves first and resolves the plan from the value that was saved, so the
   /// panel never shows a plan for an override another screen already replaced.
   void _save(EditorSettingsChange change, {String? backend}) {
+    if (!_manualOverride) {
+      setState(() => _manualOverride = true);
+    }
     final next = change(widget.settings);
     widget.onSettingsChanged(change);
     if (backend != null) {
@@ -227,6 +231,39 @@ class _PerformancePanelState extends State<PerformancePanel> {
           ],
         ),
         const SizedBox(height: OrSpacing.x3),
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Auto-Optimized (Locked)',
+                style: TextStyle(
+                  color: OrColors.text,
+                  fontSize: OrType.metadataSize,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            Switch(
+              key: const ValueKey('performance-manual-override'),
+              value: _manualOverride,
+              onChanged: (value) => setState(() => _manualOverride = value),
+            ),
+          ],
+        ),
+        Text(
+          _manualOverride
+              ? 'Manual Override (Advanced) is on: the choices below pin this '
+                    'host machine until Reset to Automatic.'
+              : 'Manual Override (Advanced) is off: OR keeps the measured '
+                    'automatic choice for this host machine. A manual change '
+                    'turns override on.',
+          key: const ValueKey('performance-override-mode'),
+          style: const TextStyle(
+            color: OrColors.textSecondary,
+            fontSize: OrType.metadataSize,
+          ),
+        ),
+        const SizedBox(height: OrSpacing.x2),
         _overrides(report, settings),
         if (_unopenedEncoders(report).isNotEmpty) ...[
           const SizedBox(height: OrSpacing.x2),
@@ -399,12 +436,15 @@ class _PerformancePanelState extends State<PerformancePanel> {
           child: OutlinedButton(
             key: const ValueKey('performance-reset'),
             onPressed: overridden
-                ? () => _save(
-                    (current) => current
-                        .withPreferredH264Encoder(null)
-                        .copyWith(graphicsBackend: 'auto'),
-                    backend: 'auto',
-                  )
+                ? () {
+                    _save(
+                      (current) => current
+                          .withPreferredH264Encoder(null)
+                          .copyWith(graphicsBackend: 'auto'),
+                      backend: 'auto',
+                    );
+                    setState(() => _manualOverride = false);
+                  }
                 : null,
             child: const Text('Reset to Automatic'),
           ),
@@ -482,7 +522,7 @@ class _PerformancePanelState extends State<PerformancePanel> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Measured on this machine, not assumed from the platform.',
+          'Measured on this host machine, not assumed from the client device.',
           key: const ValueKey('performance-summary'),
           style: const TextStyle(
             color: OrColors.textSecondary,

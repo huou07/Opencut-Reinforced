@@ -7,6 +7,9 @@ license.workspace = true
 
 [dependencies]
 or_platform = { path = "../or_platform" }
+# statvfs(3) for `or garbage clean`'s df lines; the crate is already in the lock
+# (or_media links it) so this adds no new third-party dependency.
+libc = "0.2"
 
 [dev-dependencies]
 or_scratch = { path = "../or_scratch" }

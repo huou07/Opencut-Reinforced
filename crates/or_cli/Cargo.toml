@@ -16,11 +16,16 @@ or_tools = { path = "../or_tools" }
 or_motion = { path = "../or_motion" }
 or_render = { path = "../or_render" }
 or_ipc = { path = "../or_ipc" }
+or_platform = { path = "../or_platform" }
 # The headless verbs (`or session serve`, `or motion materialize`) need the SAME
 # handler the app attaches, so an agent over IPC can export and materialise. The
 # alternative was a second copy of the export pipeline in the CLI, which is the
 # "two answers to one question" defect this project has paid for repeatedly.
 or_app_bridge = { path = "../or_app_bridge" }
+# `or assistant install-adapter|adapters` uses the SAME npm package allowlist and
+# managed folder the Web Remote route and the desktop Assistant dialog use, so
+# the CLI never grows a second answer to "where does the adapter live".
+or_web = { path = "../or_web" }
 or_ai = { path = "../or_ai" }
 or_audio = { path = "../or_audio" }
 # `or media probe` answers from the FFmpeg runtime this binary already links,

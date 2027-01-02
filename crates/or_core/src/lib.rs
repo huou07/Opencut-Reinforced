@@ -31,6 +31,7 @@ mod project_document;
 mod project_file_session;
 mod project_recovery;
 mod project_storage;
+mod project_wire;
 mod render_plan;
 mod render_snapshot;
 pub mod scene3d;
@@ -117,7 +118,7 @@ pub use external_tools::{
 pub use hardware::{
     DecoderCandidate, EncoderCandidate, ExportEncodingPlan, PerformanceProfile, apply_canvas_floor,
     audio_bitrate, audio_bitrate_with_settings, export_size_bound, export_size_bound_with_settings,
-    plan_h264_encoding, video_bitrate,
+    plan_h264_encoding, plan_h264_encoding_for, video_bitrate,
 };
 pub use jobs::{
     EXPORT_SLOTS, ExportGate, ExportSlot, JobCancelError, JobCancelOutcome, JobContext, JobFailure,
@@ -200,7 +201,7 @@ pub use project::{
 };
 pub use project_document::{
     CURRENT_PROJECT_SCHEMA_VERSION, HeldSequence, HeldShader, ProjectCodecError, ProjectDocument,
-    decode_project, encode_project,
+    decode_project, decode_project_bytes, encode_project, encode_project_bytes,
 };
 pub use project_file_session::{
     ProjectFileMediaImportError, ProjectFileMediaRelinkError, ProjectFileSession,
@@ -212,6 +213,7 @@ pub use project_recovery::{
     RecoveryMetadata, apply_project_recovery, discard_project_recovery, inspect_project_recovery,
     write_recovery_checkpoint,
 };
+pub use project_storage::project_json_text;
 pub use project_storage::{
     DESTINATION_OUTLAST, DESTINATION_OUTLAST_BACKOFF, MAX_PROJECT_FILE_BYTES, ProjectStorageError,
     TempFileOperation, atomic_replace_bytes, destination_is_busy, load_project_file,

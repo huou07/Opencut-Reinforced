@@ -62,7 +62,7 @@ UTF-8 JSON:
 | Field | Type | Meaning |
 |---|---|---|
 | `format` | string | Always `opencut-reinforced-project` |
-| `schema_version` | integer | Document layout version; current **21** |
+| `schema_version` | integer | Document layout version; current **22** |
 | `project` | object | Project identity and revision |
 
 The authoritative constant is `CURRENT_PROJECT_SCHEMA_VERSION` in
@@ -94,6 +94,7 @@ commit that changes it.
 | 19 | Optional `background_removal` on a clip's visual settings: model id, edge shift and feather, absent when unused. The payload is version 18's plus that optional field; the bump prevents a version 18 build from silently dropping the matte |
 | 20 | Optional project-level `ai_generation` settings (`width`, `height`, exact rational `frame_rate`) and optional `generation` metadata on a media item (`kind`, optional `source`, actual `width`/`height`/`frame_rate`, and the `settings` snapshot used). Payload is version 19's plus those optional fields; absent fields open unchanged and keep the effective default 1920×1080 at 30/1 fps |
 | 21 | Optional portable project metadata: `agent_context` (structured data + Markdown + preserved manual notes + source hash), `authoring_bundle` (compressed content-addressed source blobs, manifest, relationships, missing dependencies, unbundled media), and the compressed neutral `assistant_sessions` archive. Payload is version 20's plus those optional fields; versions 1–20 open unchanged and are synced at the file boundary when opened or saved |
+| 22 | Compact, non-duplicating layout: the file is one compact JSON header line followed by a binary blob store (`zlib` streams or raw bytes for incompressible sources — no base64 layer, no re-compression of MP3/JPG/GLB/MP4); derived `agent_context` is not stored (only `agent_context_derived` and authored `agent_context_notes` are, and the context is rebuilt on decode), a `scene3d` bundle source whose bytes equal the inline `media[].source.scene` and the derived `sources/animation/timeline.json` source are not written (re-derived in memory on decode), and project-owned media above 2 MiB is not embedded (it travels in the project's `media/` folder and is re-added by `sync_portable_data` on open). Schema 1–21 files and recovery v1/v2 sidecars read unchanged |
 
 The codec and migration tests are the authority; if this table and those tests
 disagree, the tests are right.
@@ -159,7 +160,27 @@ Version 21 adds three optional durable fields, all absent from older files:
   credentials or environment are stored. The archive digest is checked on
   decode.
 
-A version-22 file is refused as newer rather than parsed as 21. A version-20 or
+### Schema 22: compact header and binary blob store (2026-12-29)
+
+A schema-22 `.orproj` is a single compact JSON line (no indent) followed by a
+binary store after the first `\n`: `<json>\n<store>`. The JSON `authoring_bundle`
+blobs map holds references `{compression: "zlib"|"raw", bytes, offset, length}`
+instead of inline base64 text. A blob is stored `zlib` when the zlib stream is
+smaller than the source and `raw` otherwise, so already-compressed sources (MP3,
+JPG, GLB, MP4) are stored once at their own size instead of 1.29–1.33× from
+`zlib+base64`. `agent_context` is derived and not written (the decoder regenerates
+it after resolving project-relative media; `agent_context_notes` carries authored
+manual notes). A bundle `scene3d` source duplicating the inline `media[].source.scene`
+and the derived `sources/animation/timeline.json` source are dropped on write and
+re-derived in memory on read; project-owned media larger than 2 MiB is not
+embedded (it stays in the project's `media/` folder, portability follows the
+project folder). Recovery sidecars stay on schema 2 (the compact JSON envelope
+written since 2026-12-28; v1 still reads). Measured on the survey files (copied
+to /tmp): Minh hoạ về
+AI 13.3 → 0.4 MB, Features clone 5.1 → 2.7 MB, One final showcase 4.6 → 2.9 MB,
+racing60 6.4 → 5.5 MB, last-lantern 10.1 → 1.2 MB.
+
+A version-23 (or any newer) file is refused as newer rather than parsed as 21. A version-20 or
 older project opens with neither context nor bundle; the file session computes
 context and bundle in memory on open (without bumping the revision) and writes
 them on the next save. Opening or saving never rewrites timeline content, clips,
@@ -180,8 +201,10 @@ read or extracted.
    media URIs but never opens or probes the referenced files. A missing source is
    a relink problem, not a load failure.
 4. **Snapshots and recovery are separate.** Recovery data has its own envelope
-   and version (`CURRENT_RECOVERY_SCHEMA_VERSION`) and is never written back as a
-   project.
+   and version (`CURRENT_RECOVERY_SCHEMA_VERSION`, now **2**) and is never written
+   back as a project. Schema 2 holds the recovery document plus the base's
+   identity (project id, base revision, user-content digest); schema 1 (full base
+   document + recovery document) still reads. The `.orproj` schema is 22.
 5. **Playback rate maps exact source and timeline time.** `playback_rate` is the
    exact number of source-time units consumed per timeline-time unit, bounded to
    1/16×–16×, and `source_range.duration == timeline_duration × playback_rate`.

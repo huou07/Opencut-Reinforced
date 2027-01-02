@@ -1,6 +1,6 @@
 # Local Lab Runbook
 
-Last reviewed: 2026-11-25
+Last reviewed: 2027-01-04
 
 Scope: the three machines this project is developed and measured on — how to
 reach each one, start a real GPU GUI session, drive the app, benchmark, build,
@@ -13,7 +13,59 @@ capability.
 No credentials, keys or tokens belong in this file. Access is by host alias in
 `~/.ssh/config` and existing keys; nothing here provisions access.
 
+## Two working modes
+
+Debian is the **main development machine**. Work in one of two modes:
+
+**Daily dev (default — LOCAL, Debian only).** Short loop, no packaging, no SSH:
+
+```sh
+cargo check --locked -p or_cli            # or scripts/check-crate.sh <crate>
+(cd apps/or_app && flutter test)
+or test linux --fast                      # ~9 s: core checks, heavy steps skipped_fast
+or test linux --only render               # one suite when you changed that area
+```
+
+`--fast` is the daily loop only: the JSON carries `"mode": "fast"` and marks the
+heavy fixed-cost checks (Whisper transcription, Windows DirectML/Vulkan fallback)
+`"status": "skipped_fast"` — counted in `summary.skipped_fast`, never in
+`passed`/`not_applicable`, so a fast run is never a release certificate.
+Do **not** run `or build` (packages `.deb`/`.dmg`/`.exe`) and do **not** SSH to mac
+or win11 unless the user asks for a release or a cross-OS check.
+
+**Release / 3-OS cross-check (only when the user turns the hosts on and asks).**
+One command runs build+test on the reachable hosts in parallel and merges one JSON:
+
+```sh
+scripts/or_fleet.py --deb --mac-ssh <mac-host> --win-ssh <win-host> [--json]
+```
+
+- A sleeping host gets a ~5 s ssh probe and is reported `offline` at once (never
+  a hang); the reachable hosts still run.
+- Each target runs the FULL `or test` (no `--fast`) and `or build <target>`.
+- Host names are arguments/flags, never hardcoded in the `or` binary.
+- Single-host equivalent: `scripts/or_build_and_test.py <deb|mac|windows>`.
+
+Measurement on Debian (`1087d52f`+): `or test linux --fast` = **8.9 s** (41 pass,
+1 skipped_fast, 2 not_applicable) vs `or test linux` full = **35.8 s** (42 pass,
+0 fail, 2 n-a; Whisper transcription alone 26.9 s).
+
 ## Hosts
+
+The per-OS build recipe is now one verb (`crates/or_cli/src/commands/build.rs`):
+
+```sh
+or build deb --plan --json        # Linux x86_64: adapter, codec matrix, verifier, .deb(+.flatpak)
+or build mac --plan --json        # macOS arm64:  Metal/VideoToolbox LGPL, Metal whisper, .dmg
+or build windows --plan --json    # Windows x64:  DX12 LGL, Vulkan whisper, setup.exe
+or build <target> --dry-run       # fail-fast preflight, writes no package
+scripts/or_build_and_test.py <deb|mac|windows>   # build -> stage fresh -> or test
+```
+
+The hand-run commands below remain for a targeted rerun of one stage, but do not
+glue FFmpeg/Flutter/packager steps by hand when producing a package: run the
+verb (detailed in
+[architecture/os-adapter-layering.md](../architecture/os-adapter-layering.md#one-build-command-per-target-and-or-test-stays-in-step)).
 
 | Alias | Machine | Repo | Media path |
 |---|---|---|---|
@@ -94,9 +146,11 @@ Stage cost without export:
 Package and install:
 
 ```sh
-OR_WHISPER_CLI_PATH="/Applications/Opencut Reinforced.app/Contents/MacOS/whisper-cli" \
-  scripts/build_macos_dmg.sh
-hdiutil attach -nobrowse -readonly dist/Opencut-Reinforced-<ver>-arm64.dmg
+or build mac            # the single verb produces the DMG (or build mac --plan)
+# install that package
+dmg_path=dist/Opencut-Reinforced-<ver>-arm64.dmg
+helper_mount() { hdiutil attach -nobrowse -readonly -mountpoint "$T/mnt" "$1"; }
+helper_mount "$dmg_path"
 ditto "/Volumes/Opencut Reinforced/Opencut Reinforced.app" "/Applications/Opencut Reinforced.app"
 "/Applications/Opencut Reinforced.app/Contents/MacOS/or" version
 ```
@@ -195,6 +249,24 @@ sudo dpkg -i apps/or_app/build/local-lanes/opencut-reinforced-linux-x64-release.
 /opt/opencut-reinforced/or version
 ```
 
+Reclaiming disk (this host and any logout where OR builds pile up):
+
+```sh
+or-garbage-clean --dry-run        # sizes only, removes nothing
+or-garbage-clean                  # cargo incremental, superseded deps, Flutter build output, dead /tmp/or-*, transport bundles
+or-garbage-clean --deep           # also hooks_runner + aeh-pub-cache (the next build rebuilds them)
+```
+
+The command is `scripts/or-garbage-clean.py` symlinked at `~/.local/bin/or-garbage-clean`
+(on `~/.bashrc`'s PATH). Its allowlist covers only build/cache/temp paths inside a
+verified OR checkout (`crates/or_core/Cargo.toml`, `apps/or_app/pubspec.yaml`,
+workspace `Cargo.toml`); it never touches sources, `.git`, projects, `~/backups`,
+`/opt/opencut-reinforced`, the running `or_app`, `~/or-build`, the cargo/rustup/pub
+caches or the installed `Models`/`speech-runtime`/`agent-workspace`/`tts` trees.
+Dead `/tmp/or-ipc-*` directories are detected by their socket not answering;
+a live socket or session pointer is kept. `--root PATH` restricts a run to that
+checkout. Survey and measurements: `docs/evidence/2026-12-29/or-garbage-clean.md`.
+
 ## Windows
 
 ```sh
@@ -277,7 +349,7 @@ is part of the package, not a workaround.
 - `OR_EXPORT_TRACE=1` prints per-stage medians and p95 (`decode`, `compose`,
   `resolve`, `encode`) for one export; use it to attribute a change before
   optimizing.
-- Keep the machine idle: a concurrent cargo build halves the measured rate.
+- Keep the machine idle: a concurrent build halves the measured rate.
 - Never publish a rate measured on an old revision after the core changed, and
   never call a 30-frame 720p export a performance benchmark.
 

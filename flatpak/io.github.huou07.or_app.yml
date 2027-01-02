@@ -4,11 +4,33 @@ runtime-version: '49'
 sdk: org.gnome.Sdk
 command: or_app
 
-# The sandbox is deliberately narrow. Documents, videos and downloads are the
-# folders a project and its media live in; the document portal grants access to
-# a file chosen through the file chooser even outside them. Network is required
-# because the assistant talks to the provider the user configured and to a local
-# TTS server on loopback; without it those integrations fail with a clear error.
+# Self-distributed Flatpak next to the .deb (2026-12-30 clean-machine audit).
+#
+# Filesystem: the home folder, plus the usual removable-media mounts. OR owns a
+# project as a FOLDER: a schema-22 project keeps media over 2 MiB in `media/`
+# beside the `.orproj`, imports land in `imports/`, autosave writes
+# `.or-recovery` beside the file and Save writes a temporary file in the same
+# folder before renaming it. The file-chooser portal only hands back a path
+# under `/run/user/<uid>/doc/<id>/` for a file outside the granted folders, and
+# that mount is a single document — sibling folders cannot be created there and
+# the path does not survive a portal restart. Granting the home folder (plus the
+# removable mounts) is what makes a project saved anywhere under it behave the
+# way it does in the .deb build. Flathub trade-off: `--filesystem=home` (and
+# `/media`, `/run/media`) needs a justification there; it is accepted for
+# content-creation editors, but a Flathub submission may ask to narrow it.
+#
+# Network: required because the assistant talks to the provider the user
+# configured and to a local TTS server on loopback.
+#
+# Assistant harness: NOT run from the sandbox. The ACP harness is an external
+# host program that boots with the user's provider credentials, needs the host's
+# Node/runtime toolchain and calls the `or` CLI back over the host's local IPC
+# descriptor — none of which a sandbox can carry (its `/tmp` is private and its
+# home is `~/.var/app/<id>`). The app detects the Flatpak sandbox and says so:
+# the Assistant needs the .deb build (ADR 0009, same boundary as macOS App
+# Sandbox). `flatpak-spawn --host` was not chosen: it needs
+# `--talk-name=org.freedesktop.Flatpak` (a sandbox escape Flathub rejects) and
+# the host-side `or` still could not reach the sandbox's IPC socket.
 finish-args:
   - --share=ipc
   - --share=network
@@ -20,11 +42,30 @@ finish-args:
   # missing permission.
   - --socket=pulseaudio
   - --device=dri
-  - --filesystem=xdg-documents
-  - --filesystem=xdg-videos
-  - --filesystem=xdg-download
+  - --filesystem=home
+  - --filesystem=/media
+  - --filesystem=/run/media
 
 modules:
+  # The system voice (voiceover "Installed voices") shells out to espeak-ng.
+  # The GNOME runtime does not carry it, so without this module the Flatpak's
+  # offline voice channel is empty and the only hint would be "sudo apt install
+  # espeak-ng" — impossible in the sandbox. Built from the 1.51 source tag
+  # (≈19 MB installed, no audio output library needed: OR asks espeak-ng to
+  # write a WAV with `-w`). Trade-off for Flathub: a module built from source
+  # is fine there; the tarball hash is pinned.
+  - name: espeak-ng
+    buildsystem: simple
+    build-commands:
+      - ./autogen.sh
+      - ./configure --prefix=/app --disable-shared --with-pcaudiolib=no --with-sonic=no --without-klatt
+      - make -j "$FLATPAK_BUILDER_N_JOBS"
+      - make install
+    sources:
+      - type: archive
+        url: https://github.com/espeak-ng/espeak-ng/archive/refs/tags/1.51.tar.gz
+        sha256: f0e028f695a8241c4fa90df7a8c8c5d68dcadbdbc91e758a97e594bbb0a3bdbf
+
   - name: opencut-reinforced
     buildsystem: simple
     build-commands:

@@ -7,19 +7,32 @@ import '../project/ai_models.dart';
 import '../project/project_gateway.dart';
 import '../project/project_error_message.dart';
 import '../support/byte_size.dart';
+import 'resource_center.dart';
 import '../widgets/or_widgets.dart';
 
 /// Settings panel for the optional local matting and beat-detection models.
 ///
-/// Both models are installed from a file the person already has, using the same
-/// verified installer as `or matte install` and `or beats install`. The panel
-/// shows the install state, the pinned licence and size, and never downloads
-/// anything without a chosen file.
+/// A model whose catalog `source` is a direct file URL (the matting models on
+/// GitHub releases) can be downloaded from here in one click and still goes
+/// through the same size + SHA-256 verification and atomic install as
+/// `or matte install`. A model without a direct file link (the beat model's
+/// upstream publishes PyTorch checkpoints only) keeps the Install from file…
+/// flow, says why, and offers its source page to open. The panel never downloads
+/// without the person pressing the button.
 class AiModelsPanel extends StatefulWidget {
-  const AiModelsPanel({super.key, required this.gateway, this.pickFile});
+  const AiModelsPanel({
+    super.key,
+    required this.gateway,
+    this.pickFile,
+    this.openPage,
+  });
 
   final ProjectAiModelGateway gateway;
   final Future<String?> Function()? pickFile;
+
+  /// Opens a URL in the host browser; tests inject a recorder. Defaults to the
+  /// resource centre's opener (xdg-open / the browser).
+  final Future<void> Function(String url)? openPage;
 
   @override
   State<AiModelsPanel> createState() => _AiModelsPanelState();
@@ -106,6 +119,56 @@ class _AiModelsPanelState extends State<AiModelsPanel> {
     }
   }
 
+  Future<void> _openSource(ProjectAiModel model) async {
+    final source = model.source.trim();
+    if (source.isEmpty) return;
+    try {
+      final opener = widget.openPage;
+      if (opener != null) {
+        await opener(source);
+      } else {
+        await const ResourceCenterService().openUrl(source);
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'The source page could not be opened: $error');
+    }
+  }
+
+  Future<void> _download(ProjectAiModel model) async {
+    final gateway = widget.gateway;
+    if (gateway is! ProjectAiModelDownloadGateway) return;
+    setState(() {
+      _busyModel = model.modelId;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      final result = await (gateway as ProjectAiModelDownloadGateway)
+          .downloadAiModel(model.modelId);
+      if (!mounted) return;
+      setState(() {
+        _busyModel = null;
+        if (result.ok) {
+          _notice = result.message.isEmpty
+              ? '${model.label} installed.'
+              : result.message;
+        } else {
+          _error = result.message.isEmpty
+              ? '${model.label} could not be downloaded.'
+              : result.message;
+        }
+      });
+      if (result.ok) await _load();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busyModel = null;
+        _error = '${model.label} could not be downloaded: $error';
+      });
+    }
+  }
+
   Future<void> _remove(ProjectAiModel model) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -168,8 +231,9 @@ class _AiModelsPanelState extends State<AiModelsPanel> {
         children: [
           const Text(
             'Optional local models for background removal and beat detection. '
-            'Install a model file you already have; the app verifies its size '
-            'and checksum and keeps it in its model folder.',
+            'A model with a direct download link installs in one click; any '
+            'model can also be installed from a file you already have. The app '
+            'verifies its size and checksum and keeps it in its model folder.',
             style: TextStyle(
               color: OrColors.textSecondary,
               fontSize: OrType.metadataSize,
@@ -286,6 +350,20 @@ class _AiModelsPanelState extends State<AiModelsPanel> {
               ),
             ),
           ],
+          if (!model.installed && !model.downloadable) ...[
+            const SizedBox(height: OrSpacing.x1),
+            Text(
+              'No direct download link: upstream publishes this model outside a '
+              'file URL. Open the source page, download the ONNX file, then '
+              'choose it with Install from file… — the app verifies its size '
+              'and SHA-256 before accepting it.',
+              key: ValueKey('ai-model-no-direct-link-${model.modelId}'),
+              style: const TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.tinySize,
+              ),
+            ),
+          ],
           if (busy) ...[
             const SizedBox(height: OrSpacing.x2),
             const LinearProgressIndicator(
@@ -306,12 +384,30 @@ class _AiModelsPanelState extends State<AiModelsPanel> {
             spacing: OrSpacing.x2,
             runSpacing: OrSpacing.x1,
             children: [
+              if (!model.installed &&
+                  model.downloadable &&
+                  widget.gateway is ProjectAiModelDownloadGateway)
+                FilledButton.icon(
+                  key: ValueKey('ai-model-download-${model.modelId}'),
+                  onPressed: busy ? null : () => _download(model),
+                  icon: const Icon(Icons.download_outlined, size: 16),
+                  label: const Text('Download'),
+                ),
               if (!model.installed)
                 OutlinedButton.icon(
                   key: ValueKey('ai-model-install-${model.modelId}'),
                   onPressed: busy ? null : () => _install(model),
                   icon: const Icon(Icons.install_desktop_outlined, size: 16),
                   label: const Text('Install from file…'),
+                ),
+              if (!model.installed &&
+                  !model.downloadable &&
+                  model.source.isNotEmpty)
+                OutlinedButton.icon(
+                  key: ValueKey('ai-model-source-${model.modelId}'),
+                  onPressed: busy ? null : () => _openSource(model),
+                  icon: const Icon(Icons.open_in_new_outlined, size: 16),
+                  label: const Text('Open source page'),
                 ),
               if (model.installed)
                 OutlinedButton.icon(
@@ -383,6 +479,17 @@ class _InstallModelDialogState extends State<_InstallModelDialog> {
                 fontSize: OrType.metadataSize,
               ),
             ),
+            if (!model.downloadable && model.source.isNotEmpty) ...[
+              const SizedBox(height: OrSpacing.x1),
+              SelectableText(
+                'No direct download link in the catalog. Source: ${model.source}',
+                key: const ValueKey('ai-model-install-source'),
+                style: const TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                ),
+              ),
+            ],
             const SizedBox(height: OrSpacing.x2),
             TextField(
               key: const ValueKey('ai-model-path'),

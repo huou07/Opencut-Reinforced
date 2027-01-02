@@ -33,11 +33,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) mod assistant;
 pub(super) mod beats;
+pub(super) mod build;
+pub(super) mod garbage;
 pub(super) mod matte;
 pub(super) mod motion;
 pub(super) mod portable;
 pub(super) mod scene3d;
+pub(super) mod test;
 pub(super) mod timeline;
 
 pub(super) enum CommandOutput {
@@ -76,8 +80,23 @@ impl CliError {
             );
             error.insert("code".to_owned(), Value::String(self.code.clone()));
             error.insert("message".to_owned(), Value::String(self.message.clone()));
+            let mut report: Option<Value> = None;
             if let Some(details) = &self.details {
                 error.insert("details".to_owned(), details.clone());
+                // A verb that owns a structured report (e.g. `or build` when
+                // preflight fails) hands it over so the CLI prints ONE document
+                // carrying both `status`/`stages` and `error`, not a second
+                // envelope.
+                if let Some(inner) = details.get("report") {
+                    report = Some(inner.clone());
+                }
+            }
+            if let Some(mut report) = report {
+                if let Some(object) = report.as_object_mut() {
+                    object.insert("error".to_owned(), Value::String(self.message.clone()));
+                }
+                return serde_json::to_string_pretty(&report)
+                    .expect("JSON report values are serializable");
             }
             serde_json::to_string_pretty(&json!({"error": error}))
                 .expect("JSON error values are serializable")
@@ -433,6 +452,14 @@ impl CliError {
             details: None,
         }
     }
+
+    /// Carries a verb's own report inside the JSON envelope, so `or build` can
+    /// report `status: "fail"` and the stage that failed in the same document a
+    /// `--json` caller reads rather than a second envelope.
+    fn with_report(mut self, report: Value) -> Self {
+        self.details = Some(json!({"report": report}));
+        self
+    }
 }
 
 pub(super) fn run(args: Vec<OsString>) -> Result<CommandOutput, CliError> {
@@ -512,6 +539,10 @@ pub(super) fn run(args: Vec<OsString>) -> Result<CommandOutput, CliError> {
         "workspace" => run_workspace(&args[1..], json)?,
         "assets" => run_assets(&args[1..], json)?,
         "composition" => run_composition(&args[1..], json)?,
+        "garbage" => garbage::run_garbage(&args[1..], json)?,
+        "assistant" => assistant::run_assistant(&args[1..], json)?,
+        "build" => build::run_build(&args[1..], json)?,
+        "test" => test::run_test(&args[1..], json)?,
         "session" => return run_session(&args[1..], json),
         _ => return Err(CliError::usage(json, "unknown command")),
     };
@@ -1825,6 +1856,7 @@ fn render_composition_job(response: &ExportResponse, json: bool) -> Result<Strin
             "state": job.state.name(),
             "progress_completed": job.progress.map(|progress| progress.completed),
             "progress_total": job.progress.map(|progress| progress.total),
+            "progress_fps": job.progress.and_then(|progress| progress.fps),
             "detail": job.detail,
             "failure_message": job.failure_message,
             "message": response.message,
@@ -2162,8 +2194,7 @@ fn run_composition_refresh(args: &[OsString], json: bool) -> Result<String, CliE
 /// project these verbs need is the same one `composition_render_for` reads, so a caller
 /// that already decoded it passes the ids rather than decoding twice.
 fn composition_media_ids(project: &Path) -> Option<std::collections::HashSet<String>> {
-    let encoded = std::fs::read_to_string(project).ok()?;
-    let document = or_core::decode_project(&encoded).ok()?;
+    let document = or_core::load_project_file(project).ok()?;
     Some(
         document
             .media_items()
@@ -2248,10 +2279,8 @@ fn composition_dependencies(
 /// that recorded 30 fps for a project rendered at 25 would report every render stale
 /// the moment it was made.
 fn composition_render_for(project: &Path, json: bool) -> Result<CompositionRender, CliError> {
-    let encoded = std::fs::read_to_string(project)
+    let document = or_core::load_project_file(project)
         .map_err(|error| CliError::usage(json, format!("the project cannot be read: {error}")))?;
-    let document = or_core::decode_project(&encoded)
-        .map_err(|error| CliError::usage(json, error.to_string()))?;
     let rate = document.timeline().sequence_frame_rate();
     let canvas = document.timeline().sequence_canvas();
     let mut render = CompositionRender::DEFAULT;

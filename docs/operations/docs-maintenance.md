@@ -24,6 +24,19 @@ this documentation set. Canonical for docs rules; working conventions live in
 
 ## Rules
 
+Original rule 2 of this repository (in force since the first commit, restated
+once here so `AGENTS.md` stays a routing page): every substantive code,
+behaviour, architecture, configuration, workflow or user-facing change updates
+the relevant Markdown documentation in the same logical change. Prefer updating
+the existing source-of-truth document over creating a new one for a small
+change. Do not create meaningless documentation churn. If documentation
+genuinely does not apply, state that in the task report. Keep documentation
+synchronised with the implementation.
+
+Checked mechanically by `python3 scripts/check_workflow_rules.py` and
+`scripts/check_doc_routing.py`; the review-date window is
+`scripts/check_doc_freshness.sh` (both run inside `bash scripts/check-repo.sh`).
+
 - One concern per file; two concerns = two documents. No "miscellaneous".
 - Current docs state current truth only. Dated run logs, delivery records and
   superseded plans go to `docs/archive/` (historical roadmap:
@@ -107,6 +120,7 @@ every requirement/AC and run its test; record uncovered ACs as test gaps.
 
 | Gate | Proves |
 |---|---|
+| `scripts/check_workflow_rules.py` | the three original rules survive in their owning docs, `AGENTS.md` stays a 3-rule routing page, docs carry a review date, the OS allowlist stays ≤ 35 rows, each `or build` target keeps its own profile, `or test` covers the adapters and the GitHub release lane is zero-build |
 | `scripts/check_doc_links.py` | every relative link in tracked Markdown resolves |
 | `scripts/check_doc_freshness.sh` | current-claim docs carry a recent review date |
 | `scripts/check_claims.py` | claim records are well formed and resolve to a real commit |

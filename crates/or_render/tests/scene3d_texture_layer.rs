@@ -142,3 +142,63 @@ fn a_scene_texture_layer_composites_like_the_readback_layer() {
         );
     }
 }
+
+/// The preview texture sink acquires a target set without the shadow map or the
+/// CPU readback buffer, and the pixel sink (export / CPU paths) requires them.
+/// Both reuse the one-set pool by size and sample count, so alternating between
+/// them at the same size must never hand a texture render a set whose shadow
+/// bind group is missing, nor let a pixel render borrow a set without a
+/// readback buffer — the pool keys the resource shape in (Round 2 optimisation
+/// of the 2026-12-28 audit: preview GEM 170 MB, shadow map 16 MB/set + readback
+/// 8 MB/set kept resident for nothing on the texture path).
+#[test]
+fn alternating_texture_and_pixel_renders_keep_their_own_target_shape() {
+    let Ok((device, _paint)) = support::device() else {
+        return;
+    };
+    let scene = scene();
+    let pixel_a = device
+        .render_scene3d_with_samples(&scene, 0.0, W, H, None, 4)
+        .expect("export-shape render (4 samples)");
+    assert_eq!(pixel_a.len(), (W * H * 4) as usize);
+    for _ in 0..3 {
+        // Preview path: texture only, no CPU readback buffer.
+        let texture = device
+            .render_scene3d_texture(&scene, 0.0, W, H, None, 4)
+            .expect("preview texture render after a pixel render");
+        assert_eq!((texture.width(), texture.height()), (W, H));
+        // Export path again: must come back with its readback buffer.
+        let pixel_b = device
+            .render_scene3d_with_samples(&scene, 0.0, W, H, None, 4)
+            .expect("pixel render after a texture render");
+        assert_eq!(
+            pixel_b, pixel_a,
+            "pixel output must not depend on the pool shape"
+        );
+    }
+}
+
+/// The desktop preview uses 2x MSAA when the render device enabled the
+/// adapter's own format features (requested in `RenderDevice::new_with_backends`
+/// so the preview's MSAA colour/depth attachments are half the 4x ones). On a
+/// host whose adapter lists 2x for Rgba8Unorm (the Intel UHD 770 does), the
+/// device must say so and a 2x scene render must validate; an adapter without
+/// the feature reports false and the preview stays at 4x.
+#[test]
+fn two_sample_msaa_is_only_claimed_when_the_device_enabled_it() {
+    let Ok((device, _paint)) = support::device() else {
+        return;
+    };
+    let claimed = device.supports_two_sample_msaa();
+    let scene = scene();
+    if claimed {
+        let texture = device
+            .render_scene3d_texture(&scene, 0.0, W, H, None, 2)
+            .expect("2x preview target validates when the device claims support");
+        assert_eq!((texture.width(), texture.height()), (W, H));
+        let pixels = device
+            .render_scene3d_with_samples(&scene, 0.0, W, H, None, 2)
+            .expect("2x pixel target validates when the device claims support");
+        assert_eq!(pixels.len(), (W * H * 4) as usize);
+    }
+}

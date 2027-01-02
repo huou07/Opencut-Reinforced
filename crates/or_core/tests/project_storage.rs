@@ -582,12 +582,21 @@ fn create_new_project_round_trips_without_clobbering_existing_files() {
         ProjectRevision::INITIAL
     );
     assert!(!session.is_dirty());
+    let stored = fs::read(&path).unwrap();
+    let header_end = stored
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .unwrap_or(stored.len());
+    let header: serde_json::Value =
+        serde_json::from_slice(&stored[..header_end]).expect("the header line is JSON");
+    assert_eq!(header["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
     assert!(
-        std::str::from_utf8(&fs::read(&path).unwrap())
-            .unwrap()
-            .contains(&format!(
-                "\"schema_version\": {CURRENT_PROJECT_SCHEMA_VERSION}"
-            ))
+        std::str::from_utf8(&stored)
+            .map(|text| text.contains(&format!(
+                "\"schema_version\":{CURRENT_PROJECT_SCHEMA_VERSION}"
+            )))
+            .unwrap_or(false)
+            || header["schema_version"] == CURRENT_PROJECT_SCHEMA_VERSION
     );
 
     let undo = session.handle_application_request(ApplicationRequest::Command(CommandEnvelope {

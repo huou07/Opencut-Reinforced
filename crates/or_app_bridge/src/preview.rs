@@ -164,7 +164,7 @@ pub(crate) enum PreviewPreparationAction {
 pub(crate) use desktop::render_adapter_info;
 pub(crate) use desktop::web_preview_low_msaa;
 #[cfg(any(unix, windows))]
-pub(crate) use desktop::{graphics_preference, set_graphics_preference};
+pub(crate) use desktop::{graphics_preference, release_project_caches, set_graphics_preference};
 
 pub(crate) struct PreviewPreparation {
     pub request_id: Option<u64>,
@@ -246,9 +246,26 @@ mod desktop {
         WebPreviewQualityGuard(previous)
     }
 
+    /// MSAA sample count for an interactive 3D preview frame.
+    ///
+    /// Export keeps the full 4x samples. Desktop preview uses 2x when the render
+    /// device was given the adapter's own format features
+    /// (`TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES`, requested in
+    /// `or_render::RenderDevice::new_with_backends`), which halves the MSAA
+    /// colour and depth attachments (1080p 4x: 33 MB + 33 MB; 2x: 16.5 + 16.5).
+    /// Rgba8Unorm's downlevel guarantee is only 1x and 4x — a 2x pipeline failed
+    /// validation on the Intel UHD 770 adapter before that feature was enabled
+    /// (measured 2026-12-28) — so without the feature the preview stays at 4x.
+    /// Web preview keeps its 1x preset when the desktop viewer is not drawing.
     fn preview_scene3d_samples() -> u32 {
         if WEB_PREVIEW_LOW_MSAA.with(std::cell::Cell::get) {
-            1
+            return 1;
+        }
+        if renderer()
+            .map(|device| device.supports_two_sample_msaa())
+            .unwrap_or(false)
+        {
+            2
         } else {
             4
         }
@@ -1712,6 +1729,7 @@ mod desktop {
         pub fn pause(&self, host: &LiveProjectHost) -> Result<PreviewSnapshot, PreviewError> {
             let _ = self.ensure_program(host)?;
             let mut state = lock(&self.state);
+            let was_playing = state.transport.snapshot().playing;
             let audio_clock = state.audio_playback.as_ref().map(AudioPlayback::clock);
             if let Some(clock) = audio_clock {
                 let position = clock
@@ -1731,6 +1749,19 @@ mod desktop {
             let snapshot = state.snapshot();
             drop(state);
             drop(stopped_audio);
+            if was_playing {
+                // Playback stopped: release the GPU frame targets the playing
+                // frames kept warm (compositor pool and 3D target sets). The
+                // next tick or play rebuilds what it needs; a paused window
+                // should not hold ~130 MB of GEM for frames nobody is drawing.
+                // Invalidate first so a playback tick that already took its
+                // request (and would render after the pause) sees a cancelled
+                // cancellation and skips; then take `render_lock` so no frame
+                // is mid-render when its targets are released.
+                let _ = self.invalidate();
+                let _render = lock(&self.render_lock);
+                release_frame_pools();
+            }
             Ok(snapshot)
         }
 
@@ -2106,6 +2137,7 @@ mod desktop {
                 self.cancel()?;
                 let _render = lock(&self.render_lock);
                 lock(&self.render_resources.video_sessions).clear();
+                release_frame_pools();
             }
             Ok(())
         }
@@ -2118,6 +2150,14 @@ mod desktop {
             // holding a cloned capability before the platform clears its FDs.
             let _render = lock(&self.render_lock);
             lock(&self.render_resources.video_sessions).clear();
+            // The web audio window cache holds decoded PCM for the programme that
+            // just closed (up to the audio budget); the audio session pool holds
+            // open decoders for it. Measured 2026-12-28: closing a project left
+            // both alive until the process exited.
+            *lock(&self.audio_window_cache) = None;
+            if let Ok(mut pool) = audio_session_pool().lock() {
+                pool.0.clear();
+            }
             let mut state = lock(&self.state);
             state.program = None;
             state.key = None;
@@ -2652,6 +2692,13 @@ mod desktop {
             let mut entry = match entry {
                 Some(entry) => entry,
                 None => {
+                    // The decode budget now charges each decoder's FFmpeg
+                    // frame-thread picture buffers. When it is close to full,
+                    // retire the sessions least recently used by this preview
+                    // — they sit farthest from the playhead — before opening a
+                    // new decoder, so the budget stays the real ceiling instead
+                    // of refusing the frame the viewer is asking for.
+                    self.evict_video_sessions_for_new_decoder();
                     or_render::trace::count("decoder_opened", 1);
                     let trace_open = or_render::trace::start();
                     let session = media_decoder(source, self.budgets.clone())?
@@ -2682,6 +2729,41 @@ mod desktop {
                 }
             }
             result
+        }
+
+        /// Retires cached decode sessions when the shared decode budget is too
+        /// full to hold another session's frame-thread buffers.
+        ///
+        /// Sessions are evicted from the front of the queue, which is the least
+        /// recently used end (a used session is re-pushed at the back). Eviction
+        /// is proportional to what the next decoder needs; when the budget has
+        /// room, nothing is dropped and the hot session is kept — the last two
+        /// sessions stay resident so playback across a cut does not reopen its
+        /// decoders on every frame.
+        fn evict_video_sessions_for_new_decoder(&self) {
+            let budget = self.budgets.decode();
+            let max_bytes = budget.limits().max_bytes();
+            // Keep the two most recent sessions: they are the live layers of the
+            // frame being drawn (the clip before a cut and the clip after it).
+            // Older sessions sit farther from the playhead and are cheap to reopen
+            // on a later seek. Evict until the bytes the cache holds leave room
+            // for another session of the same size (or only the hot pair stays).
+            const KEEP_RECENT: usize = 2;
+            let mut sessions = lock(&self.video_sessions);
+            while sessions.len() > KEEP_RECENT {
+                let held: u64 = sessions
+                    .iter()
+                    .map(|entry| entry.session.thread_buffer_bytes())
+                    .sum();
+                let next_size = sessions
+                    .back()
+                    .map(|entry| entry.session.thread_buffer_bytes())
+                    .unwrap_or(0);
+                if held.saturating_add(next_size) <= max_bytes {
+                    break;
+                }
+                sessions.pop_front();
+            }
         }
 
         #[allow(clippy::too_many_arguments)]
@@ -7629,6 +7711,35 @@ mod desktop {
             .map_err(|error| error.to_string())
     }
 
+    /// Releases the process-wide caches a closed project was charging.
+    ///
+    /// The render device, its compositor/scene pools and the viewer texture's
+    /// latest frame are process-global and keyed by content, so they outlive
+    /// the project that filled them. Called once per project close, after the
+    /// preview runtime has drained its decoders. Does not fail: a device that
+    /// never opened holds nothing to release.
+    pub(crate) fn release_project_caches() {
+        if let Ok(device) = renderer() {
+            device.release_cached_pools();
+        }
+        crate::viewer_texture::clear_latest_frame();
+        clear_matte_cache();
+        // glibc keeps per-thread arenas mapped after a burst of large
+        // allocations; the platform adapter asks its allocator to return them.
+        or_platform::host().release_freed_heap();
+    }
+
+    /// Drops the GPU frame targets kept warm for playing, without touching the
+    /// content caches. Called when playback stops so a paused preview does not
+    /// hold the compositor's pooled targets and the 3D target sets (measured
+    /// 2026-12-28: GEM stayed at ~300 MB after a stop until the project closed,
+    /// against ~170 MB idle). Does not open the render device if none exists.
+    pub(crate) fn release_frame_pools() {
+        if let Some(Ok(device)) = RENDER_DEVICE.get() {
+            device.release_frame_pools();
+        }
+    }
+
     fn scene3d_base_dirs()
     -> &'static std::sync::Mutex<HashMap<or_core::ProjectId, std::path::PathBuf>> {
         static DIRS: std::sync::OnceLock<
@@ -8648,6 +8759,7 @@ mod desktop {
             Some(or_core::JobProgress {
                 completed: item.current_frame.min(item.total_frames),
                 total: item.total_frames,
+                fps: item.fps_now,
             })
         } else {
             None
@@ -17855,6 +17967,9 @@ mod desktop {
         #[test]
         #[ignore = "benchmark; run explicitly with OR_BENCH_* set"]
         fn export_media_benchmark() {
+            // The export path asks the installed OS adapter for the host's
+            // encoder candidates; this test binary has not installed one yet.
+            crate::platform::install_active_platform();
             fn env_number(name: &str, fallback: u32) -> u32 {
                 std::env::var(name)
                     .ok()
@@ -17923,6 +18038,8 @@ mod desktop {
                 let export_profile = match profile.as_str() {
                     "webm" => ExportProfile::WebmVp9Opus,
                     "mkv" => ExportProfile::MatroskaFfv1PcmS16le,
+                    "hevc" => ExportProfile::Mp4H265Aac,
+                    "prores" => ExportProfile::ProresMovPcmS16le,
                     "wav" => ExportProfile::WavPcmS16le,
                     "png" => ExportProfile::PngSequence,
                     _ => ExportProfile::Mp4H264Aac,
@@ -17949,16 +18066,37 @@ mod desktop {
                 }) else {
                     return;
                 };
-                let mut writer = or_media::FfmpegExportWriter::create_with_profile_and_quality(
-                    &destination,
-                    media_profile,
-                    quality,
-                    width,
-                    height,
-                    rate.numerator(),
-                    rate.denominator(),
-                )
-                .expect("writer opens");
+                let mut writer = if profile == "hevc" {
+                    or_media::FfmpegExportWriter::create_with_options(
+                        &destination,
+                        or_media::ExportWriterOptions {
+                            profile: media_profile,
+                            quality,
+                            performance: or_core::PerformanceProfile::Automatic,
+                            preferred_h264_encoder: None,
+                            width,
+                            height,
+                            frame_rate_numerator: rate.numerator(),
+                            frame_rate_denominator: rate.denominator(),
+                            settings: or_core::ExportSettings {
+                                video_bit_depth: 10,
+                                ..or_core::ExportSettings::default()
+                            },
+                        },
+                    )
+                    .expect("writer opens")
+                } else {
+                    or_media::FfmpegExportWriter::create_with_profile_and_quality(
+                        &destination,
+                        media_profile,
+                        quality,
+                        width,
+                        height,
+                        rate.numerator(),
+                        rate.denominator(),
+                    )
+                    .expect("writer opens")
+                };
                 let accepted_nv12 = writer.accepts_nv12();
                 let luma = vec![16_u8; width as usize * height as usize];
                 let chroma = vec![128_u8; width as usize * height as usize / 2];
@@ -18099,6 +18237,7 @@ mod desktop {
             let extension = match profile.as_str() {
                 "webm" => "webm",
                 "mkv" => "mkv",
+                "prores" => "mov",
                 _ => "mp4",
             };
             let destination = directory.join(format!("bench.{extension}"));
@@ -18106,7 +18245,22 @@ mod desktop {
             let export_profile = match profile.as_str() {
                 "webm" => ExportProfile::WebmVp9Opus,
                 "mkv" => ExportProfile::MatroskaFfv1PcmS16le,
+                "hevc" => ExportProfile::Mp4H265Aac,
+                "prores" => ExportProfile::ProresMovPcmS16le,
                 _ => ExportProfile::Mp4H264Aac,
+            };
+            // The full-path HEVC row is the 10-bit lane the product offers for
+            // 5K/8K (VideoToolbox Main 10 from P010LE); ProRes is 422 HQ.
+            let bench_settings = match profile.as_str() {
+                "hevc" => or_core::ExportSettings {
+                    video_bit_depth: 10,
+                    ..or_core::ExportSettings::default()
+                },
+                "prores" => or_core::ExportSettings {
+                    prores_profile: Some("hq".to_owned()),
+                    ..or_core::ExportSettings::default()
+                },
+                _ => or_core::ExportSettings::default(),
             };
 
             if std::env::var("OR_BENCH_MODE").is_ok_and(|value| value == "decode") {
@@ -18193,7 +18347,7 @@ mod desktop {
                     export_profile,
                     quality,
                     or_core::ExportPerformance::default(),
-                    or_core::ExportSettings::default(),
+                    bench_settings,
                     (width, height),
                     frames,
                     rate,
@@ -18473,6 +18627,7 @@ mod desktop {
         #[test]
         #[ignore = "plays the real project; run with the lane's helper"]
         fn preview_playback_benchmark() {
+            crate::platform::install_active_platform();
             let project_path = std::env::var("OR_PROJECT_BENCH")
                 .unwrap_or_else(|_| "/tmp/or-bench/project.orproj".to_owned());
             if !std::path::Path::new(&project_path).exists() {
@@ -22037,6 +22192,10 @@ mod desktop {
 
     pub struct PreviewRuntime;
 
+    /// Nothing is cached on a platform without a render device or preview
+    /// runtime; the close path calls this unconditionally.
+    pub(crate) fn release_project_caches() {}
+
     impl PreviewRuntime {
         pub fn new() -> Self {
             Self
@@ -22144,6 +22303,9 @@ mod desktop {
 }
 
 pub(crate) use desktop::PreviewRuntime;
+
+#[cfg(not(any(unix, windows)))]
+pub(crate) use desktop::release_project_caches;
 
 /// Builds the export and motion handlers a real host attaches.
 ///

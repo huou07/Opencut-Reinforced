@@ -2120,17 +2120,23 @@ fn scene_geometry_is_static(scene: &Scene3dDocument, base_dir: Option<&Path>) ->
 // Render targets
 // ---------------------------------------------------------------------------
 
+/// GPU textures one 3D frame renders through, acquired from a keyed pool.
+///
+/// The shadow map and the CPU readback buffer are only needed when the render
+/// reads pixels back (export and the CPU paths); an interactive texture render
+/// keeps the resolved picture on the GPU and skips both, so preview does not
+/// hold a 16 MB depth map and an 8 MB mapped buffer per cached target set.
 struct Scene3dTargets {
-    _shadow_texture: wgpu::Texture,
-    shadow_view: wgpu::TextureView,
-    shadow_bind: wgpu::BindGroup,
+    _shadow_texture: Option<wgpu::Texture>,
+    shadow_view: Option<wgpu::TextureView>,
+    shadow_bind: Option<wgpu::BindGroup>,
     resolve_texture: wgpu::Texture,
     resolve_view: wgpu::TextureView,
     _color_texture: wgpu::Texture,
     color_view: wgpu::TextureView,
     _depth_texture: wgpu::Texture,
     depth_view: wgpu::TextureView,
-    readback_buffer: wgpu::Buffer,
+    readback_buffer: Option<wgpu::Buffer>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -2141,7 +2147,10 @@ struct Scene3dTargetKey {
     sample_count: u32,
 }
 
-const SCENE3D_TARGET_CACHE_MAX_SETS: usize = 2;
+/// One set is enough: the target set is keyed by size and sample count, and a
+/// render uses one at a time. Two sets meant two full MSAA/depth/shadow bundles
+/// resident (measured 2026-12-28: ~98 MB each at 1080p with 4x MSAA).
+const SCENE3D_TARGET_CACHE_MAX_SETS: usize = 1;
 
 fn create_scene3d_targets(
     device: &RenderDevice,
@@ -2149,22 +2158,43 @@ fn create_scene3d_targets(
     width: u32,
     height: u32,
     sample_count: u32,
+    want_shadow: bool,
+    want_readback: bool,
 ) -> Scene3dTargets {
-    let shadow_texture = device.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("or_render.scene3d.shadow_map"),
-        size: wgpu::Extent3d {
-            width: SHADOW_SIZE,
-            height: SHADOW_SIZE,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Depth32Float,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    });
-    let shadow_view = shadow_texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let (shadow_texture, shadow_view, shadow_bind) = if want_shadow {
+        let texture = device.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("or_render.scene3d.shadow_map"),
+            size: wgpu::Extent3d {
+                width: SHADOW_SIZE,
+                height: SHADOW_SIZE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bind = device.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("or_render.scene3d.shadow_tex_bind"),
+            layout: &res.shadow_tex_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&res.shadow_sampler),
+                },
+            ],
+        });
+        (Some(texture), Some(view), Some(bind))
+    } else {
+        (None, None, None)
+    };
     let resolve_texture = device.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("or_render.scene3d.resolve"),
         size: wgpu::Extent3d {
@@ -2210,26 +2240,14 @@ fn create_scene3d_targets(
         view_formats: &[],
     });
     let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let shadow_bind = device.device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("or_render.scene3d.shadow_tex_bind"),
-        layout: &res.shadow_tex_layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&shadow_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(&res.shadow_sampler),
-            },
-        ],
-    });
-    let padded_bytes_per_row = align_row(width * 4);
-    let readback_buffer = device.device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("or_render.scene3d.readback"),
-        size: padded_bytes_per_row as u64 * height as u64,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
+    let readback_buffer = want_readback.then(|| {
+        let padded_bytes_per_row = align_row(width * 4);
+        device.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("or_render.scene3d.readback"),
+            size: padded_bytes_per_row as u64 * height as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        })
     });
     Scene3dTargets {
         _shadow_texture: shadow_texture,
@@ -2249,6 +2267,22 @@ struct Scene3dTargetsGuard {
     key: Scene3dTargetKey,
     targets: Option<Scene3dTargets>,
     recycle: bool,
+}
+
+impl Scene3dTargetsGuard {
+    fn shadow_bind(&self) -> &wgpu::BindGroup {
+        self.targets
+            .as_ref()
+            .and_then(|targets| targets.shadow_bind.as_ref())
+            .expect("a pixel render always acquires the shadow bind group")
+    }
+
+    fn readback_buffer(&self) -> &wgpu::Buffer {
+        self.targets
+            .as_ref()
+            .and_then(|targets| targets.readback_buffer.as_ref())
+            .expect("a pixel render always acquires the readback buffer")
+    }
 }
 
 impl std::ops::Deref for Scene3dTargetsGuard {
@@ -2295,12 +2329,50 @@ fn scene3d_target_pool() -> &'static Mutex<Vec<(Scene3dTargetKey, Scene3dTargets
     POOL.get_or_init(|| Mutex::new(Vec::new()))
 }
 
+/// Drops the process-wide scene caches a closed project left behind.
+///
+/// The mesh cache holds up to 128 MB of uploaded meshes, the parse cache up to
+/// eight validated scene documents and the target pool up to two sets of
+/// MSAA/render-target textures per size. All of them are keyed by content, not
+/// by project, so they survive a project closing and are charged to whatever is
+/// open next. Measured 2026-12-28: closing a project returned to Home still
+/// held ~900 MB of resident memory, much of it GPU and CPU buffers that outlived
+/// the session. The next project rebuilds what it needs.
+pub(crate) fn clear_scene_caches() {
+    if let Ok(mut cache) = scene_mesh_cache().lock() {
+        cache.entries.clear();
+        cache.total_bytes = 0;
+    }
+    if let Ok(mut cache) = scene_parse_cache().lock() {
+        cache.entries.clear();
+    }
+    if let Ok(mut pool) = scene3d_target_pool().lock() {
+        pool.clear();
+    }
+}
+
+/// Drops only the scene render-target sets (MSAA colour/depth, shadow map and
+/// readback buffer), keeping meshes and parsed scenes. Called when playback
+/// stops: the targets belong to the frames just shown, and the next play
+/// rebuilds them — idle GEM after a stop fell from ~300 MB to the compositor
+/// baseline once the targets were released (measured 2026-12-28).
+pub(crate) fn clear_scene_target_pool() {
+    if let Ok(mut pool) = scene3d_target_pool().lock() {
+        pool.clear();
+    }
+}
+
+/// Returns the reused targets for `key` only when they carry every resource the
+/// caller needs: a texture render's set has no shadow map or readback buffer, so
+/// a pixel render must build its own instead of borrowing an incomplete set.
 fn acquire_scene3d_targets(
     device: &RenderDevice,
     res: &Scene3dResources,
     width: u32,
     height: u32,
     sample_count: u32,
+    want_shadow: bool,
+    want_readback: bool,
 ) -> Scene3dTargetsGuard {
     let key = Scene3dTargetKey {
         device: &device.device as *const wgpu::Device as usize,
@@ -2309,12 +2381,24 @@ fn acquire_scene3d_targets(
         sample_count,
     };
     let existing = scene3d_target_pool().lock().ok().and_then(|mut pool| {
-        pool.iter()
-            .position(|(candidate, _)| *candidate == key)
-            .map(|index| pool.remove(index).1)
+        let index = pool.iter().position(|(candidate, targets)| {
+            *candidate == key
+                && targets.shadow_view.is_some() == want_shadow
+                && targets.readback_buffer.is_some() == want_readback
+        })?;
+        Some(pool.remove(index).1)
     });
-    let targets = existing
-        .unwrap_or_else(|| create_scene3d_targets(device, res, width, height, sample_count));
+    let targets = existing.unwrap_or_else(|| {
+        create_scene3d_targets(
+            device,
+            res,
+            width,
+            height,
+            sample_count,
+            want_shadow,
+            want_readback,
+        )
+    });
     Scene3dTargetsGuard {
         key,
         targets: Some(targets),
@@ -2996,7 +3080,13 @@ fn render_scene_json_impl_sink(
     crate::trace::record_at("scene3d_uniforms", trace);
 
     let trace = crate::trace::start();
-    let mut targets = acquire_scene3d_targets(device, &res, width, height, sample_count);
+    let pixel_sink = sink == Scene3dSink::Pixels;
+    // The main pass binds the shadow map at group 2 for every mesh, so the
+    // texture sink keeps the shadow map (a 3D preview still has shadows); only
+    // the CPU readback buffer is dropped, since the zero-copy sink never maps
+    // pixels back.
+    let mut targets =
+        acquire_scene3d_targets(device, &res, width, height, sample_count, true, pixel_sink);
     crate::trace::record_at("scene3d_targets", trace);
 
     let camera_position = Vec3::new(camera.position[0], camera.position[1], camera.position[2]);
@@ -3074,13 +3164,14 @@ fn render_scene_json_impl_sink(
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("or_render.scene3d.encoder"),
         });
-    // Shadow pass.
-    {
+    // Shadow pass. A texture render keeps the picture on the GPU and draws no
+    // shadow map: the preview path has no depth attachment to hold one.
+    if let Some(shadow_view) = targets.shadow_view.as_ref() {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("or_render.scene3d.shadow_pass"),
             color_attachments: &[],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &targets.shadow_view,
+                view: shadow_view,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(1.0),
                     store: wgpu::StoreOp::Store,
@@ -3148,7 +3239,7 @@ fn render_scene_json_impl_sink(
         pass.set_bind_group(0, &scene_bind_group, &[]);
         pass.set_pipeline(&res.sky_pipeline);
         pass.draw(0..3, 0..1);
-        pass.set_bind_group(2, &targets.shadow_bind, &[]);
+        pass.set_bind_group(2, targets.shadow_bind(), &[]);
         for &index in &main_visible {
             let mesh = &gpu_meshes[index];
             if mesh.blend && mesh.topology == PrimitiveTopology3d::Triangles {
@@ -3263,7 +3354,7 @@ fn render_scene_json_impl_sink(
                 aspect: wgpu::TextureAspect::All,
             },
             wgpu::TexelCopyBufferInfo {
-                buffer: &targets.readback_buffer,
+                buffer: targets.readback_buffer(),
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(padded_bytes_per_row),
@@ -3296,7 +3387,7 @@ fn render_scene_json_impl_sink(
     let readback_started = std::time::Instant::now();
 
     let trace = crate::trace::start();
-    let slice = targets.readback_buffer.slice(..);
+    let slice = targets.readback_buffer().slice(..);
     let (sender, receiver) = std::sync::mpsc::channel();
     slice.map_async(wgpu::MapMode::Read, move |result| {
         let _ = sender.send(result);
@@ -3334,7 +3425,7 @@ fn render_scene_json_impl_sink(
         pixels
     };
     drop(mapped);
-    targets.readback_buffer.unmap();
+    targets.readback_buffer().unmap();
     drop(targets);
     crate::trace::record_at("scene3d_readback_copy", trace);
     store_last_frame_timing((render_ms, readback_started.elapsed().as_secs_f64() * 1000.0));

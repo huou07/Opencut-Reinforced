@@ -15,6 +15,11 @@ final ValueNotifier<double> webKeyboardOverlayInset =
 void startWebKeyboardInsetService() =>
     implementation.startWebKeyboardInsetService();
 
+/// Re-measures the browser keyboard geometry after a composer submit; a no-op
+/// outside the browser.
+void reconcileWebKeyboardGeometry() =>
+    implementation.reconcileWebKeyboardGeometry();
+
 /// Exact bottom of the layout viewport covered by the visual viewport.
 ///
 /// This mirrors `computeHiddenBottom` in `web/index.html`: no estimated

@@ -33,6 +33,12 @@ or_web = { path = "../or_web" }
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
 or_os_adapter_deb_x86 = { path = "../or_os_adapter_deb_x86" }
 
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+or_os_adapter_mac_arm = { path = "../or_os_adapter_mac_arm" }
+
+[target.'cfg(all(target_os = "windows", target_arch = "x86_64"))'.dependencies]
+or_os_adapter_winx86 = { path = "../or_os_adapter_winx86" }
+
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "=0.22.4"
 ndk-context = "=0.1.1"

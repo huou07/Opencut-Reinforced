@@ -416,6 +416,34 @@ void main() {
     },
   );
 
+  test(
+    'folder enumeration skips Finder metadata and refuses case-only collisions',
+    () async {
+      final directory = Directory.systemTemp.createTempSync('or-apfs-guard-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      await File('${directory.path}/clip.mp4').create();
+      await File('${directory.path}/.DS_Store').create();
+      await File('${directory.path}/._clip.mp4').create();
+      expect(await enumerateMediaFolderSources(directory), [
+        p.join(directory.path, 'clip.mp4'),
+      ]);
+
+      // On a case-insensitive volume only one of these can exist, so the collision
+      // pair is exercised as data (the list the walker builds) rather than on disk.
+      expect(apfsCaseCollisions([]), isEmpty);
+      expect(apfsCaseCollisions(['clip.mp4', 'Clip.mp4']), [
+        'Clip.mp4 / clip.mp4',
+      ]);
+      expect(
+        apfsCaseCollisions(['clip.mp4', '.DS_Store', '._clip.mp4']),
+        isEmpty,
+      );
+      expect(isHostMetadataMediaName('.DS_Store'), isTrue);
+      expect(isHostMetadataMediaName('._x.mov'), isTrue);
+      expect(isHostMetadataMediaName('clip.mp4'), isFalse);
+    },
+  );
+
   test('non-empty create targets get a clear safe error', () async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {

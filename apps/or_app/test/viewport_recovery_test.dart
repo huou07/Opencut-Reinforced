@@ -26,7 +26,7 @@ void main() {
     expect(html, isNot(contains('translateY(')));
     // None of the old estimated thresholds or IME-breaking focus calls remain.
     expect(html, isNot(contains('delta > 80')));
-    expect(html, isNot(contains('baselineHeight')));
+    expect(html, contains('baselineHeight'));
     expect(html, isNot(contains('keyboardMode')));
     expect(html, isNot(contains('blurStaleEditingElement')));
     expect(html, isNot(contains('active.blur()')));
@@ -64,9 +64,55 @@ void main() {
       '-webkit-user-select: text !important',
       'touch-action: manipulation !important',
       'pointer-events: auto !important',
+      'flutter-view,',
+      'flt-glass-pane,',
+      'flt-scene-host {',
+      'touch-action: none;',
+      'overscroll-behavior: contain;',
     ]) {
       expect(html, contains(signal), reason: signal);
     }
+  });
+
+  test('the page script reconciles the geometry after a composer submit', () {
+    final html = File('web/index.html').readAsStringSync();
+    for (final signal in [
+      "window.addEventListener('focusout', onViewportEvent",
+      'function keyboardIsOpen()',
+      'keyboardWasOpen',
+      'wasOpen',
+      'function reconcileKeyboardGeometry()',
+      'window.__orReconcileKeyboard = reconcileKeyboardGeometry;',
+      // The synthetic resize must be dispatched when the keyboard just went
+      // away, not only when the overlay inset was previously non-zero.
+      'if (previous > 0 || moved || wasOpen) notifyViewportOnce();',
+      // Reconcile: reset the scroll offset and nudge the viewport whenever no
+      // keyboard covers the page.
+      'if (inset <= 0 && !isOpen) {',
+    ]) {
+      expect(html, contains(signal), reason: signal);
+    }
+  });
+
+  test('the web inset service exposes the reconcile hook', () {
+    final source = File('lib/support/web_keyboard_inset.dart')
+        .readAsStringSync();
+    expect(source, contains('void reconcileWebKeyboardGeometry()'));
+    final web = File('lib/support/web_keyboard_inset_web.dart')
+        .readAsStringSync();
+    expect(web, contains("@JS('__orReconcileKeyboard')"));
+    expect(web, contains('void reconcileWebKeyboardGeometry()'));
+  });
+
+  test('sending a prompt dismisses the keyboard and reconciles on web', () {
+    final source = File('lib/assistant/assistant_panel.dart')
+        .readAsStringSync();
+    expect(source, contains('void _dismissKeyboardAfterSend()'));
+    expect(source, contains('unfocus()'));
+    expect(source, contains('reconcileWebKeyboardGeometry()'));
+    expect(source, contains('ComposerTextEditingController'));
+    expect(source, contains('clearSubmitted(text)'));
+    expect(source, contains('restoreRefused(text)'));
   });
 
   group('computeWebHiddenBottom', () {
@@ -220,14 +266,15 @@ void main() {
         .readAsStringSync();
     expect(source, contains('webKeyboardOverlayInset'));
     expect(source, contains('ValueListenableBuilder<double>'));
-    expect(source, contains('liveMedia.viewInsets.bottom'));
+    expect(source, contains('effectiveKeyboardBottomInset'));
     expect(source, contains('padding: EdgeInsets.only(bottom: bottomInset)'));
-    expect(source, contains('(liveMedia.size.height - bottomInset)'));
+    expect(source, contains('(media.size.height - bottomInset)'));
     expect(
       source,
       isNot(
         contains('padding: EdgeInsets.only(bottom: media.viewInsets.bottom)'),
       ),
     );
+    expect(source, isNot(contains('final keyboardInset = kIsWeb ? 0.0')));
   });
 }

@@ -74,6 +74,22 @@ set_target_properties(${BINARY_NAME}
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# `jni` is a transitive dependency of the Android `path_provider` implementation
+# and declares itself as an FFI plugin on Linux too, which builds
+# `libdartjni.so` with a NEEDED `libjvm.so` (a host JDK). Nothing on Linux calls
+# it, and a clean machine has no JDK, so it must not be built or installed
+# (2026-12-30 audit). The generated plugin list is rewritten by `flutter pub
+# get`, so this filter lives here rather than in generated_plugins.cmake: drop
+# the `jni` target from the default build and its `$<TARGET_FILE:jni>` entry
+# from the bundled libraries, and skip any path that is the dartjni library at
+# install time. The packaging scripts also remove it and verify the payload.
+if(TARGET jni)
+  set_target_properties(jni PROPERTIES EXCLUDE_FROM_ALL TRUE)
+endif()
+list(FILTER PLUGIN_BUNDLED_LIBRARIES EXCLUDE REGEX "TARGET_FILE:jni([^A-Za-z0-9_]|$)")
+list(FILTER PLUGIN_BUNDLED_LIBRARIES EXCLUDE REGEX "libdartjni\\.so")
+list(REMOVE_ITEM FLUTTER_FFI_PLUGIN_LIST jni)
+
 
 # === Installation ===
 # By default, "installing" just makes a relocatable bundle in the build
@@ -101,6 +117,10 @@ install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 
 foreach(bundled_library ${PLUGIN_BUNDLED_LIBRARIES})
+  # Defense in depth: never install the Android JNI asset on a Linux desktop.
+  if("${bundled_library}" MATCHES "dartjni")
+    continue()
+  endif()
   install(FILES "${bundled_library}"
     DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
     COMPONENT Runtime)

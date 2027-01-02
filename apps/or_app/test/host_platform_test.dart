@@ -37,15 +37,62 @@ void main() {
     );
     expect(
       host.appDataDirectory,
-      host.join(r'C:\Users\ana\AppData\Local', 'Opencut Reinforced'),
+      host.join(r'C:\Users\ana\AppData\Local', 'io.github.huou07.orApp'),
+    );
+    expect(
+      host.appSupportDirectory,
+      host.join(r'C:\Users\ana\AppData\Local', 'io.github.huou07.orApp'),
+    );
+    expect(
+      host.appCacheDirectory,
+      host.join(r'C:\Users\ana\AppData\Local', 'Opencut-Reinforced'),
     );
     expect(
       host.speechRuntimeDirectory,
       host.join(
         r'C:\Users\ana\AppData\Local',
-        'Opencut Reinforced',
+        'io.github.huou07.orApp',
         'speech-runtime',
       ),
+    );
+  });
+
+  test('a Windows host honours OR_DATA_ROOT and OR_CACHE_ROOT and names with diacritics', () {
+    const user = r'C:\Users\Nguyễn Văn A & (test)';
+    const local = '$user\\AppData\\Local';
+    const host = HostPlatform(
+      isWindows: true,
+      isMacOS: false,
+      isLinux: false,
+      environment: {
+        'USERPROFILE': user,
+        'LOCALAPPDATA': local,
+        'APPDATA': '$user\\AppData\\Roaming',
+        'OR_DATA_ROOT': r'C:\Temp\or-test-data',
+        'OR_CACHE_ROOT': r'C:\Temp\or-test-cache',
+      },
+      executablePath:
+          '$user\\AppData\\Local\\Programs\\Opencut Reinforced\\or_app.exe',
+    );
+    expect(host.homeDirectory, user);
+    expect(host.appDataDirectory, r'C:\Temp\or-test-data');
+    expect(host.appSupportDirectory, r'C:\Temp\or-test-data');
+    expect(host.appCacheDirectory, r'C:\Temp\or-test-cache');
+
+    const defaulted = HostPlatform(
+      isWindows: true,
+      isMacOS: false,
+      isLinux: false,
+      environment: {'USERPROFILE': user, 'LOCALAPPDATA': local},
+      executablePath: r'C:\Program Files\Opencut Reinforced\or_app.exe',
+    );
+    expect(
+      defaulted.appSupportDirectory,
+      defaulted.join(local, 'io.github.huou07.orApp'),
+    );
+    expect(
+      defaulted.appCacheDirectory,
+      defaulted.join(local, 'Opencut-Reinforced'),
     );
   });
 
@@ -64,7 +111,34 @@ void main() {
     expect(mac.pathDirectories, ['/usr/bin', '/bin']);
     expect(
       mac.appDataDirectory,
-      '/Users/ana/Library/Application Support/Opencut Reinforced',
+      '/Users/ana/Library/Application Support/io.github.huou07.orApp',
+    );
+    expect(
+      mac.appCacheDirectory,
+      '/Users/ana/Library/Caches/Opencut-Reinforced',
+    );
+
+    // `OR_DATA_ROOT` / `OR_CACHE_ROOT` name the folder itself for an isolated
+    // test run (no bundle-id suffix appended).
+    const overridden = HostPlatform(
+      isWindows: false,
+      isMacOS: true,
+      isLinux: false,
+      environment: {
+        'HOME': '/Users/ana',
+        'OR_DATA_ROOT': '/private/tmp/or-test-data',
+        'OR_CACHE_ROOT': '/private/tmp/or-test-cache',
+      },
+      executablePath:
+          '/Applications/Opencut Reinforced.app/Contents/MacOS/or_app',
+    );
+    expect(overridden.appDataDirectory, '/private/tmp/or-test-data');
+    expect(overridden.appCacheDirectory, '/private/tmp/or-test-cache');
+    expect(overridden.appSupportDirectory, '/private/tmp/or-test-data');
+    // macOS: the application-support root is the same bundle-id data root.
+    expect(
+      mac.appSupportDirectory,
+      '/Users/ana/Library/Application Support/io.github.huou07.orApp',
     );
 
     const linux = HostPlatform(
@@ -74,10 +148,87 @@ void main() {
       environment: {'HOME': '/home/ana', 'XDG_DATA_HOME': '/home/ana/.data'},
       executablePath: '/usr/bin/or_app',
     );
+    // Linux: the application-support root is the CMake application id folder
+    // the Rust bridge's `app_support_root()` resolves (the same tree the UI
+    // stores its settings in); `appDataDirectory` stays the speech-runtime /
+    // models root.
+    expect(
+      linux.appSupportDirectory,
+      '/home/ana/.data/io.github.huou07.or_app',
+    );
+    expect(
+      const HostPlatform(
+        isWindows: false,
+        isMacOS: false,
+        isLinux: true,
+        environment: {
+          'HOME': '/home/ana',
+          'XDG_DATA_HOME': '/home/ana/.data',
+          'OR_DATA_ROOT': '/tmp/isolated-root',
+        },
+        executablePath: '/usr/bin/or_app',
+      ).appSupportDirectory,
+      '/tmp/isolated-root',
+    );
+    // `OR_DATA_ROOT` / `OR_CACHE_ROOT` override every host's data and cache
+    // root, not only the macOS/Windows branches: Linux's `appDataDirectory`
+    // and `appCacheDirectory` must name the folder itself too (the Rust
+    // `app_data_root()` / `app_cache_root()` contract).
+    const linuxOverridden = HostPlatform(
+      isWindows: false,
+      isMacOS: false,
+      isLinux: true,
+      environment: {
+        'HOME': '/home/ana',
+        'XDG_DATA_HOME': '/home/ana/.data',
+        'XDG_CACHE_HOME': '/home/ana/.cache',
+        'OR_DATA_ROOT': '/tmp/isolated-data',
+        'OR_CACHE_ROOT': '/tmp/isolated-cache',
+      },
+      executablePath: '/usr/bin/or_app',
+    );
+    expect(linuxOverridden.appDataDirectory, '/tmp/isolated-data');
+    expect(linuxOverridden.appCacheDirectory, '/tmp/isolated-cache');
+    expect(linuxOverridden.appSupportDirectory, '/tmp/isolated-data');
     expect(
       linux.speechRuntimeDirectory,
       '/home/ana/.data/opencut-reinforced/speech-runtime',
     );
+  });
+
+  test('VPN interface names are recognised across all three hosts', () {
+    for (final name in const [
+      'wg0',
+      'tun0',
+      'tailscale0',
+      'zt7elve6x2',
+      'ipsec0',
+      'WireGuard Tunnel',
+      'Tailscale',
+      'ZeroTier One',
+      'OpenVPN TAP-Windows6',
+    ]) {
+      expect(
+        HostPlatform.isNamedVpnInterfaceName(name),
+        isTrue,
+        reason: '$name is a named VPN interface',
+      );
+    }
+    for (final name in const [
+      'en0',
+      'eth0',
+      'wlan0',
+      'Ethernet',
+      'Wi-Fi',
+      'utun4',
+      'vEthernet (Default Switch)',
+    ]) {
+      expect(
+        HostPlatform.isNamedVpnInterfaceName(name),
+        isFalse,
+        reason: '$name is not a user-chosen VPN interface',
+      );
+    }
   });
 
   test('a bare name resolves through the host PATH', () async {

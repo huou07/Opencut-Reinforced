@@ -448,7 +448,10 @@ fn old_file_open_creates_context_and_moved_copy_keeps_bundle_and_sessions() {
     assert!(saved.agent_context().is_some());
     assert!(saved.authoring_bundle().is_some());
     let encoded = encode_project(&saved).unwrap();
-    assert!(encoded.contains("\"schema_version\": 21"));
+    assert!(encoded.contains(&format!(
+        "\"schema_version\": {}",
+        crate::CURRENT_PROJECT_SCHEMA_VERSION
+    )));
     assert!(encoded.contains("\"agent_context\""));
 
     let moved_directory = TempDirectory::new();
@@ -645,4 +648,61 @@ fn copied_project_restores_bundled_model_on_open() {
         std::fs::read(moved_dir.join("tiny.glb")).unwrap(),
         vec![7u8; 512]
     );
+}
+
+/// An unchanged source reuses its bundle blob (no recompression); a source whose
+/// bytes changed is re-read and re-bundled, even when its size stayed the same.
+#[test]
+fn an_unchanged_source_reuses_its_blob_and_a_changed_source_rebuilds_it() {
+    let directory = TempDirectory::new();
+    let project_path = directory.path().join("reuse.orproj");
+    std::fs::create_dir_all(directory.path().join("media")).unwrap();
+    let source = directory.path().join("media/narration.wav");
+    // Above the source-digest cache threshold, so the cached-digest path is used.
+    let mut contents = vec![1u8; 128 * 1024];
+    std::fs::write(&source, &contents).unwrap();
+    let item = MediaItem::new(
+        MediaId::generate(),
+        MediaSourceRef::project_file("media/narration.wav").unwrap(),
+        MediaMetadata::from_probe(vec!["wav".to_owned()], None, contents.len() as u64, vec![]),
+    )
+    .unwrap();
+    let mut session = fixed_session();
+    session.execute_command(media_add(item, 0)).unwrap();
+
+    let first = session.sync_portable_for_storage(&project_path).unwrap();
+    assert!(first.bundle_changed);
+    let bundle = session.project().authoring_bundle().unwrap().clone();
+    assert_eq!(bundle.blobs.len(), 1);
+
+    let second = session.sync_portable_for_storage(&project_path).unwrap();
+    assert!(
+        !second.bundle_changed,
+        "an unchanged source must not re-bundle"
+    );
+    assert_eq!(session.project().authoring_bundle().unwrap(), &bundle);
+
+    // Same size, different byte: the bundle must notice and hold the new bytes.
+    contents[0] = 2;
+    let unchanged_stamp = std::fs::metadata(&source).unwrap().modified().unwrap();
+    std::fs::write(&source, &contents).unwrap();
+    // With coarse timestamp granularity a same-size rewrite could land on the
+    // same tick; nudge the mtime forward so the fixture does not depend on the
+    // filesystem's resolution.
+    let touched = unchanged_stamp + std::time::Duration::from_secs(1);
+    let _ = std::fs::File::options()
+        .write(true)
+        .open(&source)
+        .and_then(|file| file.set_modified(touched));
+    let third = session.sync_portable_for_storage(&project_path).unwrap();
+    assert!(
+        third.bundle_changed,
+        "a changed source must rebuild its blob"
+    );
+    let rebuilt = session.project().authoring_bundle().unwrap();
+    assert_ne!(rebuilt, &bundle);
+    let blob = rebuilt.blobs.values().next().unwrap();
+    let bytes = crate::portable::decompress_blob(blob).unwrap();
+    assert_eq!(bytes[0], 2);
+    assert_eq!(bytes.len(), 128 * 1024);
 }

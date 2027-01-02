@@ -109,6 +109,14 @@ PY
   # SIMD must therefore not verify, otherwise the cached prefix short-circuits
   # and the rebuild below never happens.
   [[ "$configuration" != *--disable-asm* ]] || return 1
+  # The VideoToolbox encoder set is part of the approved prefix: a prefix built
+  # before `hevc_videotoolbox`/`prores_videotoolbox`/`prores` were added must
+  # not verify, or the cached copy short-circuits and the rebuild never happens.
+  local encoders
+  encoders="$(DYLD_LIBRARY_PATH="$prefix/lib" "$prefix/bin/ffmpeg" -hide_banner -encoders 2>/dev/null)"
+  for encoder in h264_videotoolbox hevc_videotoolbox prores_videotoolbox prores aac libvpx-vp9 libopus; do
+    printf '%s\n' "$encoders" | awk -v e="$encoder" '$1 ~ /^V/ || $1 ~ /^A/ {if ($2 == e) found = 1} END {exit !found}' || return 1
+  done
   return 0
 }
 
@@ -146,14 +154,16 @@ configure_args=(
   --enable-demuxer=matroska,mov,wav,mp3,ogg,flac,aiff,avi,image2,image2pipe,png_pipe,jpeg_pipe,webp_pipe
   --enable-muxer=matroska --enable-muxer=mov --enable-muxer=mp4 --enable-muxer=webm --enable-muxer=image2
   --enable-muxer=image2pipe --enable-muxer=wav
-  --enable-decoder=ffv1,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_s24be,pcm_s16be,h264,hevc,av1,vp8,vp9,prores,aac,mp3,mp3float,opus,vorbis,flac,alac,ac3,eac3,mpeg4,png,mjpeg,webp
+  --enable-decoder=ffv1,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_s24be,pcm_s16be,h264,hevc,av1,vp8,vp9,prores,aac,mp3,mp3float,opus,vorbis,flac,alac,ac3,eac3,mpeg4,png,mjpeg,webp,tiff,exr
   --enable-parser=h264,hevc,av1,vp8,vp9,vorbis,flac,ac3,mpegaudio,aac,mp3
   --enable-encoder=ffv1,pcm_s16le,png,mpeg4,aac
   --enable-ffmpeg --enable-ffprobe --enable-avfilter --enable-zlib
   --enable-filter=scale,setpts,format,aformat,aresample,showwavespic,afftdn
   --pkg-config-flags=--static --enable-libvpx --enable-libopus
   --enable-encoder=libvpx_vp9,libopus
-  --enable-videotoolbox --enable-encoder=h264_videotoolbox
+  --enable-videotoolbox
+  --enable-encoder=h264_videotoolbox,hevc_videotoolbox,prores_videotoolbox
+  --enable-encoder=prores
   "--extra-cflags=$deployment_flag"
   "--extra-cxxflags=$deployment_flag"
   "--extra-ldflags=$deployment_flag"

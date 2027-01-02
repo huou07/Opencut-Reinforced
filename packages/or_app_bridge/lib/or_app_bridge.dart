@@ -6,9 +6,15 @@ export 'src/rust/api.dart'
         appInfo,
         capabilities,
         health,
+        runStartupMigration,
         setFileExecutable;
 export 'src/rust/api/assistant_host.dart'
-    show assistantHostPreferences, setAssistantHostHarness;
+    show
+        assistantHostGet,
+        assistantHostPost,
+        assistantHostPreferences,
+        assistantHostSetTarget,
+        setAssistantHostHarness;
 export 'src/rust/api/ai_models.dart'
     show
         AiModelActionResult,

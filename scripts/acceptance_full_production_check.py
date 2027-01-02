@@ -9,10 +9,11 @@ visible in the picture without the rest of the piece moving.
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
 from pathlib import Path
+
+from orproj_document import project_body
 
 FFMPEG = "ffmpeg"
 WIDTH, HEIGHT = 1920, 1080
@@ -59,7 +60,7 @@ def main(argv: list[str]) -> int:
         raise SystemExit("usage: acceptance_full_production_check.py BEFORE AFTER PROJECT WORKDIR")
     before, after, project, work = argv
     work_dir = Path(work)
-    document = json.loads(Path(project).read_text())["project"]
+    document = project_body(project)
     failures = 0
 
     # 1. Every kind of content is in one project.

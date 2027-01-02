@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,7 +8,11 @@ import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+import '../support/host_platform.dart';
 import '../widgets/or_widgets.dart';
+import 'companion_remote_stub.dart'
+    if (dart.library.js_interop) 'companion_remote_web.dart'
+    as companion_remote;
 import 'companion_setup.dart';
 import 'resource_center.dart';
 
@@ -75,6 +78,53 @@ class CompanionTool {
     );
   }
 
+  factory CompanionTool.fromJson(Map<String, Object?> json) {
+    String text(String key) {
+      final value = json[key];
+      return value is String ? value : '';
+    }
+
+    String? optional(String key) {
+      final value = json[key];
+      return value is String && value.isNotEmpty ? value : null;
+    }
+
+    return CompanionTool(
+      id: text('id'),
+      name: text('name'),
+      category: text('category'),
+      summary: text('summary'),
+      benefit: text('benefit'),
+      license: text('license'),
+      licenseNote: optional('license_note'),
+      homepage: text('homepage'),
+      installPage: text('install_page'),
+      installCommand: optional('install_command'),
+      installNote: optional('install_note'),
+      sizeHint: text('size_hint'),
+      runtime: text('runtime'),
+      outputs: [
+        if (json['outputs'] is List)
+          for (final item in json['outputs']! as List)
+            if (item is String) item,
+      ],
+      projectScoped: json['project_scoped'] == true,
+      removeHint: text('remove_hint'),
+      updateHint: text('update_hint'),
+      state: text('state').isEmpty ? 'missing' : text('state'),
+      version: optional('version'),
+      detail: text('detail'),
+      launchable: json['launchable'] == true,
+      jobLabel: optional('job_label'),
+      jobInputLabel: optional('job_input_label'),
+      jobInputExtensions: [
+        if (json['job_input_extensions'] is List)
+          for (final item in json['job_input_extensions']! as List)
+            if (item is String) item,
+      ],
+    );
+  }
+
   final String id;
   final String name;
   final String category;
@@ -127,15 +177,29 @@ typedef CompanionToolLauncher = Future<String> Function(String id);
 typedef CompanionPageOpener = Future<void> Function(String url);
 
 Future<List<CompanionTool>> loadCompanionTools() async {
+  if (HostPlatform.current().isWeb) {
+    final tools = await companion_remote.fetchCompanionTools();
+    return tools.map(CompanionTool.fromJson).toList();
+  }
   final tools = await rust.listExternalTools();
   return tools.map(CompanionTool.fromBridge).toList();
 }
 
 Future<CompanionTool> checkCompanionTool(String id) async {
+  if (HostPlatform.current().isWeb) {
+    return CompanionTool.fromJson(
+      await companion_remote.checkCompanionTool(id),
+    );
+  }
   return CompanionTool.fromBridge(await rust.checkExternalTool(id: id));
 }
 
 Future<String> launchCompanionTool(String id) async {
+  if (HostPlatform.current().isWeb) {
+    final result = await companion_remote.launchCompanionTool(id);
+    final detail = result['detail'];
+    return detail is String ? detail : '';
+  }
   final result = await rust.launchExternalTool(id: id);
   return result.detail;
 }
@@ -165,6 +229,26 @@ class CompanionRunState {
       lastLine: view.lastLine,
       detail: view.detail,
       output: view.output,
+    );
+  }
+
+  factory CompanionRunState.fromJson(Map<String, Object?> json) {
+    String text(String key) {
+      final value = json[key];
+      return value is String ? value : '';
+    }
+
+    final seconds = json['elapsed_seconds'];
+    final exitCode = json['exit_code'];
+    final output = json['output'];
+    return CompanionRunState(
+      running: json['running'] == true,
+      pid: json['pid'] is num ? (json['pid']! as num).toInt() : 0,
+      elapsedSeconds: seconds is num ? seconds.toInt() : 0,
+      exitCode: exitCode is num ? exitCode.toInt() : null,
+      lastLine: text('last_line'),
+      detail: text('detail'),
+      output: output is String ? output : null,
     );
   }
 
@@ -229,6 +313,14 @@ typedef CompanionInputDescriber = Future<String?> Function(
 typedef CompanionRunStopper = Future<CompanionRunState> Function(String id);
 
 Future<Map<String, CompanionRunState>> loadCompanionRuns() async {
+  if (HostPlatform.current().isWeb) {
+    final runs = await companion_remote.fetchCompanionRuns();
+    return {
+      for (final run in runs)
+        if (run['id'] is String && (run['id']! as String).isNotEmpty)
+          run['id']! as String: CompanionRunState.fromJson(run),
+    };
+  }
   final runs = await rust.companionRuns();
   return {for (final run in runs) run.id: CompanionRunState.fromBridge(run)};
 }
@@ -239,6 +331,9 @@ Future<Map<String, CompanionRunState>> loadCompanionRuns() async {
 /// is shown before the job runs rather than after. `null` means the tool cannot describe
 /// its input, which is not a failure.
 Future<String?> describeCompanionInput(String id, String inputPath) async {
+  if (HostPlatform.current().isWeb) {
+    return companion_remote.describeCompanionInput(id, inputPath);
+  }
   return rust.describeCompanionInput(id: id, inputPath: inputPath);
 }
 
@@ -248,6 +343,17 @@ Future<CompanionRunState> startCompanionJobWithChoices(
   String inputPath,
   CompanionJobChoice choice,
 ) async {
+  if (HostPlatform.current().isWeb) {
+    return CompanionRunState.fromJson(
+      await companion_remote.startCompanionJob(
+        id,
+        inputPath: inputPath,
+        artboard: choice.artboard,
+        stateMachine: choice.stateMachine,
+        animation: choice.animation,
+      ),
+    );
+  }
   return CompanionRunState.fromBridge(
     await rust.startCompanionJobWithChoices(
       id: id,
@@ -260,6 +366,11 @@ Future<CompanionRunState> startCompanionJobWithChoices(
 }
 
 Future<CompanionRunState> startCompanionJob(String id) async {
+  if (HostPlatform.current().isWeb) {
+    return CompanionRunState.fromJson(
+      await companion_remote.startCompanionJob(id),
+    );
+  }
   return CompanionRunState.fromBridge(await rust.startCompanionJob(id: id));
 }
 
@@ -267,12 +378,22 @@ Future<CompanionRunState> startCompanionJobWithInput(
   String id,
   String inputPath,
 ) async {
+  if (HostPlatform.current().isWeb) {
+    return CompanionRunState.fromJson(
+      await companion_remote.startCompanionJob(id, inputPath: inputPath),
+    );
+  }
   return CompanionRunState.fromBridge(
     await rust.startCompanionJobWithInput(id: id, inputPath: inputPath),
   );
 }
 
 Future<CompanionRunState> stopCompanionJob(String id) async {
+  if (HostPlatform.current().isWeb) {
+    return CompanionRunState.fromJson(
+      await companion_remote.stopCompanionJob(id),
+    );
+  }
   return CompanionRunState.fromBridge(await rust.stopCompanionJob(id: id));
 }
 
@@ -567,6 +688,35 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
   /// the probe found rather than an assumption that it worked.
   Future<void> _runSetup(CompanionTool tool, {required bool remove}) async {
     if (_settingUp.contains(tool.id)) return;
+    if (HostPlatform.current().isWeb) {
+      setState(() {
+        _settingUp.add(tool.id);
+        _setupOutput[tool.id] = <String>[];
+      });
+      try {
+        final result = await companion_remote.runCompanionSetup(
+          tool.id,
+          remove: remove,
+        );
+        if (!mounted) return;
+        final output = result['output'];
+        setState(() {
+          if (output is String && output.isNotEmpty) {
+            _setupOutput[tool.id] = output.split('\n');
+          }
+        });
+        final summary = result['summary'];
+        _notify(
+          summary is String && summary.isNotEmpty ? summary : 'Setup finished.',
+        );
+        if (result['succeeded'] == true) await _check(tool);
+      } catch (error) {
+        if (mounted) _notify('Setup failed: $error');
+      } finally {
+        if (mounted) setState(() => _settingUp.remove(tool.id));
+      }
+      return;
+    }
     final directory = tool.projectScoped
         ? (await CompanionSetup.companionDirectory(tool.id)).path
         : null;
@@ -600,7 +750,7 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
     if (remove && tool.projectScoped && directory != null && result.succeeded) {
       try {
         await CompanionSetup.removeCompanionDirectory(directory);
-      } on FileSystemException {
+      } on Object {
         // npm already removed what it installed; a leftover empty folder is a
         // smaller problem than a failed removal reported as a failure.
       }

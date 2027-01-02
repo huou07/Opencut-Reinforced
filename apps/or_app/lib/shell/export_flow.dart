@@ -45,6 +45,7 @@ class ExportProgress {
     required this.phase,
     this.currentFrame = 0,
     this.totalFrames = 0,
+    this.fps,
   });
 
   static const idle = ExportProgress(phase: ExportProgressPhase.idle);
@@ -52,6 +53,14 @@ class ExportProgress {
   final ExportProgressPhase phase;
   final int currentFrame;
   final int totalFrames;
+
+  /// Measured export throughput in frames per second over a short window.
+  ///
+  /// Null before the engine has processed a frame and measured a rate.
+  final double? fps;
+
+  /// The `42.5 fps` label, when a rate has been measured.
+  String? get fpsLabel => formatExportFps(fps);
 
   bool get isPreparing =>
       phase == ExportProgressPhase.preparing ||
@@ -78,26 +87,38 @@ class ExportProgress {
   }
 
   /// Compact label for the phone-width top bar: `120/300`, or `0/...` while
-  /// the total frame count is still being prepared.
+  /// the total frame count is still being prepared. The measured speed is
+  /// appended while running so a person can judge how long the wait is.
   String get compactLabel {
-    if (totalFrames <= 0) return '$currentFrame/...';
-    if (phase == ExportProgressPhase.completed) {
-      return '$totalFrames/$totalFrames';
-    }
-    return '$currentFrame/$totalFrames';
+    final base = totalFrames <= 0
+        ? '$currentFrame/...'
+        : phase == ExportProgressPhase.completed
+        ? '$totalFrames/$totalFrames'
+        : '$currentFrame/$totalFrames';
+    final speed = _runningSpeedLabel;
+    return speed == null ? base : '$base · $speed';
   }
 
-  /// Fuller desktop label: `120 / 300 frames · 40%`.
+  /// Fuller desktop label: `120 / 300 frames · 40% · 42.5 fps`.
   String get fullLabel {
-    if (totalFrames <= 0) {
-      return phase == ExportProgressPhase.preparing || isPreparing
-          ? 'Preparing…'
-          : '$currentFrame / ... frames';
+    final base = totalFrames <= 0
+        ? (phase == ExportProgressPhase.preparing || isPreparing
+              ? 'Preparing…'
+              : '$currentFrame / ... frames')
+        : phase == ExportProgressPhase.completed
+        ? '$totalFrames / $totalFrames frames · 100%'
+        : '$currentFrame / $totalFrames frames · ${percent ?? 0}%';
+    final speed = _runningSpeedLabel;
+    return speed == null ? base : '$base · $speed';
+  }
+
+  String? get _runningSpeedLabel {
+    if (phase == ExportProgressPhase.completed ||
+        phase == ExportProgressPhase.failed ||
+        phase == ExportProgressPhase.cancelled) {
+      return null;
     }
-    if (phase == ExportProgressPhase.completed) {
-      return '$totalFrames / $totalFrames frames · 100%';
-    }
-    return '$currentFrame / $totalFrames frames · ${percent ?? 0}%';
+    return fpsLabel;
   }
 
   factory ExportProgress.fromJob(ProjectExportJob job) {
@@ -130,6 +151,7 @@ class ExportProgress {
               : ExportProgressPhase.preparing,
           currentFrame: current,
           totalFrames: total,
+          fps: job.progressFps,
         );
       case 'succeeded':
         return ExportProgress(
@@ -144,6 +166,7 @@ class ExportProgress {
               : ExportProgressPhase.preparing,
           currentFrame: current,
           totalFrames: total,
+          fps: job.progressFps,
         );
     }
   }
@@ -153,10 +176,11 @@ class ExportProgress {
       other is ExportProgress &&
       other.phase == phase &&
       other.currentFrame == currentFrame &&
-      other.totalFrames == totalFrames;
+      other.totalFrames == totalFrames &&
+      other.fps == fps;
 
   @override
-  int get hashCode => Object.hash(phase, currentFrame, totalFrames);
+  int get hashCode => Object.hash(phase, currentFrame, totalFrames, fps);
 }
 
 /// One export: options, the job, its polling timer, the chosen destination and

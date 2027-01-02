@@ -25,13 +25,17 @@ pub use decoder::{
 };
 /// The process-wide frozen machine profile. The composition root seeds it with
 /// the real wgpu adapter snapshot; direct crate callers fall back to the OS
-/// adapter snapshots with an empty wgpu list, still initialized once.
+/// adapter snapshots with an empty wgpu list, still initialized once. Encoder
+/// lanes are left empty here: the probe table opens hardware encoders and is
+/// only needed by surfaces that plan an export.
 pub fn machine_profile() -> &'static or_platform::MachineProfile {
     or_platform::machine_profile_or_init(|| {
-        or_platform::host().machine_profile(
-            encoder_probe_table(),
+        let mut profile = or_platform::host().machine_profile(
+            &or_platform::EncoderProbeTable::default(),
             &or_platform::WgpuAdapterSnapshot::default(),
-        )
+        );
+        profile.encoders.clear();
+        profile
     })
 }
 
@@ -42,6 +46,44 @@ pub fn ensure_machine_profile(
     or_platform::machine_profile_or_init(|| {
         or_platform::host().machine_profile(encoder_probe_table(), wgpu)
     })
+}
+
+/// Whether this process may use a hardware video decoder (D3D11VA/VAAPI/
+/// VideoToolbox) when one is probed.
+///
+/// Decoding stays on the software FFmpeg decoder when `OR_DISABLE_HW_DECODE=1`
+/// is set: a machine whose driver answers the hardware decode probe but then
+/// produces corrupt frames can be put on the CPU path without reinstalling.
+/// The flag is read at call time (never cached) so a test can set it per case.
+pub fn hardware_decode_enabled() -> bool {
+    !matches!(
+        std::env::var("OR_DISABLE_HW_DECODE")
+            .map(|value| value.trim().to_ascii_lowercase())
+            .as_deref(),
+        Ok("1" | "true" | "yes" | "on")
+    )
+}
+
+/// The software encoder that backs `codec` at `bit_depth` when a hardware lane
+/// fails at runtime.
+///
+/// Reads the frozen profile when it carries encoder lanes; the startup profile
+/// built without encoder probing does not, and the codec-level software
+/// encoder is a static fact (`libx264`, `libx265`, `libvpx-vp9`, `libsvtav1`)
+/// that needs no probe.
+pub fn software_encoder_fallback(codec: &str, bit_depth: u8) -> String {
+    if let Some(selection) = or_platform::installed_machine_profile()
+        .and_then(|profile| profile.software_encoder_for(codec, bit_depth))
+    {
+        return selection;
+    }
+    match codec {
+        "hevc" => "libx265",
+        "vp9" => "libvpx-vp9",
+        "av1" => "libsvtav1",
+        _ => "libx264",
+    }
+    .to_owned()
 }
 
 pub use encoder::{
@@ -236,10 +278,13 @@ fn approved_license(license: &str) -> bool {
 }
 
 /// The libavutil this process actually mapped, so a licence refusal names the
-/// file instead of only the verdict. Linux only; other targets report unknown.
+/// file instead of only the verdict.
+///
+/// The loaded path is `libavutil.so.62` on Linux and `libavutil.60.dylib` on
+/// macOS; asking for `libavutil` finds either.
 fn loaded_avutil_path() -> Option<String> {
     or_platform::host()
-        .loader_hints(Some("libavutil.so"))
+        .loader_hints(Some("libavutil"))
         .loaded_library_path
 }
 
@@ -271,8 +316,51 @@ pub fn video_frame_decodes(source: &or_core::MediaSourceRef) -> Result<(), Strin
     Ok(())
 }
 
+/// Installs the host adapter for this target in a test binary.
+///
+/// The encoder probe table is a process-wide `OnceLock`; whichever test reaches
+/// it first fixes the candidate list for the whole binary. Every test that
+/// probes encoders calls this first so a macOS test run probes VideoToolbox, not
+/// the Linux `libx264` list.
+#[cfg(test)]
+pub(crate) fn install_test_host() {
+    #[cfg(unix)]
+    {
+        if !or_os_adapter_mac_arm::install_host_on_macos() {
+            let _ = or_os_adapter_deb_x86::install_host();
+        }
+    }
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        let _ = or_os_adapter_winx86::install_host_on_windows();
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hardware_decode_can_be_disabled_by_the_environment_flag() {
+        // SAFETY: this test binary's only reader of the variable is this
+        // function, and the two cases run back-to-back on one thread.
+        let previous = std::env::var_os("OR_DISABLE_HW_DECODE");
+        // SAFETY: this test binary's only reader of the variable is this
+        // function, and the two cases run back-to-back on one thread.
+        unsafe { std::env::remove_var("OR_DISABLE_HW_DECODE") };
+        assert!(super::hardware_decode_enabled());
+        // SAFETY: same test-local variable, single thread.
+        unsafe { std::env::set_var("OR_DISABLE_HW_DECODE", "1") };
+        assert!(!super::hardware_decode_enabled());
+        // SAFETY: same test-local variable, single thread.
+        unsafe { std::env::set_var("OR_DISABLE_HW_DECODE", "0") };
+        assert!(super::hardware_decode_enabled());
+        match previous {
+            // SAFETY: same test-local variable, single thread.
+            Some(value) => unsafe { std::env::set_var("OR_DISABLE_HW_DECODE", value) },
+            // SAFETY: same test-local variable, single thread.
+            None => unsafe { std::env::remove_var("OR_DISABLE_HW_DECODE") },
+        }
+    }
+
     #[test]
     fn the_linked_ffmpeg_runtime_is_an_approved_build() {
         assert!(
@@ -280,5 +368,14 @@ mod tests {
             "the linked FFmpeg runtime must report an approved licence: {:?}",
             ffmpeg_the_third::util::license()
         );
+    }
+
+    #[test]
+    fn the_loaded_avutil_needle_finds_the_dylib_or_so_name() {
+        // The loaded path is `libavutil.so.*` on Linux and `libavutil.*.dylib`
+        // on macOS; the lookup must not depend on the Linux suffix.
+        if let Some(path) = super::loaded_avutil_path() {
+            assert!(path.contains("libavutil"), "{path}");
+        }
     }
 }

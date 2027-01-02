@@ -53,7 +53,7 @@ use or_web::{
     FrameError, FrameReply, FrameRequest, MediaArtifact, MediaArtifactHandler,
     MediaArtifactOutcome, MediaImportHandler, MediaImportOutcome, PreviewFrameHandler,
     PreviewPreset, PreviewStateSnapshot, PreviewTransitionHandler, TickFrameReply, TransportAction,
-    WebServer, WebServerConfig,
+    WebProjectHosting, WebProjectSurface, WebServer, WebServerConfig,
 };
 
 struct Fixture {
@@ -252,6 +252,17 @@ fn wildcard_bind_is_refused_and_auto_avoids_lan_interfaces() {
 
 #[test]
 fn multiple_explicit_bind_addresses_share_one_port() {
+    // A second loopback alias (127.0.0.2) is routable on Linux but not on
+    // every host (macOS answers EADDRNOTAVAIL unless a loopback alias is
+    // configured). The policy accepts both; the bind only works where the OS
+    // grants the address, so a host that refuses it is skipped rather than
+    // reported as a failure of the bind-list rule.
+    if std::net::TcpListener::bind("127.0.0.2:0").is_err() {
+        eprintln!(
+            "skipping multiple_explicit_bind_addresses_share_one_port: 127.0.0.2 is not bindable here"
+        );
+        return;
+    }
     let fixture = Fixture::new("web-multi-bind");
     let server = WebServer::start(
         fixture.host.shared_handle(),
@@ -2481,10 +2492,64 @@ fn the_media_page_lists_the_library() {
         "{}",
         String::from_utf8_lossy(&reply.body)
     );
-    let decoded: QueryResult = serde_json::from_slice(&reply.body).unwrap();
-    let page = decoded.media_page.expect("a media page");
-    assert_eq!(page.items.len(), 1);
-    assert_eq!(page.total_count, 1);
+    // The page's rows carry `source_available` beside the core media item (the
+    // host's own check, the same flag the window's rows get from the bridge),
+    // so the strict `MediaItem` decode is done on the row minus that answer.
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    let page = decoded.get("media_page").expect("a media page answer");
+    let items = page["items"].as_array().expect("media rows");
+    assert_eq!(items.len(), 1);
+    assert_eq!(page["total_count"], 1);
+    assert_eq!(items[0]["source_available"], true);
+    let mut row = items[0].clone();
+    row.as_object_mut().unwrap().remove("source_available");
+    let item: or_core::MediaItem = serde_json::from_value(row).expect("the row is a media item");
+    assert_eq!(item.id().to_string(), items[0]["id"].as_str().unwrap());
+}
+
+#[test]
+fn a_media_row_whose_file_is_gone_says_so_on_the_page_answer() {
+    let fixture = Fixture::new("web-media-missing");
+    let media_path = fixture.scratch.join("gone.wav");
+    std::fs::write(&media_path, b"x").unwrap();
+    fixture.add_media(&media_path, 0);
+    std::fs::remove_file(&media_path).unwrap();
+    let server = start(&fixture);
+    let (project_id, instance_id) = fixture.ids();
+
+    let reply = post(
+        server.address(),
+        "/api/query",
+        format!(
+            r#"{{"kind":"query","request":{{"query_id":"media.list","schema_version":1,"project_id":"{project_id}","project_instance_id":"{instance_id}","arguments":{{"offset":0,"limit":10}}}}}}"#
+        )
+        .as_bytes(),
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    let row = &decoded["result"]["media_page"]["items"][0];
+    assert_eq!(row["source_available"], false, "{decoded}");
+
+    let snapshot = post(
+        server.address(),
+        "/api/project/snapshot",
+        format!(
+            r#"{{"project_id":"{project_id}","project_instance_id":"{instance_id}","media_offset":0,"media_limit":10,"clip_limit":10,"marker_limit":10}}"#
+        )
+        .as_bytes(),
+    );
+    assert_eq!(snapshot.status, 200);
+    let decoded: serde_json::Value = serde_json::from_slice(&snapshot.body).unwrap();
+    assert_eq!(decoded["media_items"][0]["source_available"], false);
+    assert_eq!(
+        decoded["media_page"]["media_page"]["items"][0]["source_available"],
+        false
+    );
 }
 
 #[test]
@@ -2852,8 +2917,12 @@ fn a_staged_upload_answers_the_host_path_without_importing() {
     let text = String::from_utf8_lossy(&reply.body);
     let written = root.join("take.webm");
     assert!(text.contains(r#""succeeded":true"#), "{text}");
-    assert!(
-        text.contains(written.to_string_lossy().as_ref()),
+    // Compare the JSON-decoded field: a raw substring test fails on Windows
+    // because the JSON text escapes each `\` in `C:\Users\…` as `\\`.
+    let decoded = reply.json();
+    assert_eq!(
+        decoded["source"].as_str(),
+        Some(written.to_string_lossy().as_ref()),
         "the staged path must be in the answer: {text}"
     );
     assert_eq!(std::fs::read(&written).unwrap(), bytes);
@@ -3614,4 +3683,90 @@ fn the_global_export_queue_routes_reorder_cancel_and_stream_via_http_sse() {
             .any(|item| { item["job_id"] == j3.to_string() && item["status"] == "succeeded" })
     );
     let _ = queue.clear_finished();
+}
+
+struct HomeHosting;
+
+impl WebProjectHosting for HomeHosting {
+    fn surface(&self) -> Option<WebProjectSurface> {
+        None
+    }
+
+    fn ai_models_catalog(&self) -> Result<serde_json::Value, FrameError> {
+        Ok(serde_json::json!({ "models": [] }))
+    }
+}
+
+fn home_server() -> WebServer {
+    WebServer::start_with_projects(
+        Arc::new(HomeHosting),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn api_key_routes_and_the_orphan_resources_route_are_gone() {
+    let server = home_server();
+    let address = server.address();
+    for path in ["/api/assistant/provider-key", "/api/resources"] {
+        let reply = request(
+            address,
+            &format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n"),
+            b"",
+        );
+        assert_eq!(reply.status, 404, "{path} must not exist");
+    }
+    let reply = post(
+        address,
+        "/api/assistant/provider-key",
+        br#"{"key":"secret"}"#,
+    );
+    assert_eq!(reply.status, 404);
+}
+
+#[test]
+fn ai_models_catalog_answers_with_no_project_open() {
+    let server = home_server();
+    let reply = request(
+        server.address(),
+        "GET /api/ai-models HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(reply.status, 200);
+    let body = reply.json();
+    assert!(
+        body.get("models")
+            .and_then(|value| value.as_array())
+            .is_some()
+    );
+}
+
+#[test]
+fn the_transcription_catalog_at_home_asks_for_a_project_not_a_runtime() {
+    // With no project open there is nothing for the speech runtime to refuse:
+    // the page should be told to open a project (409 WEB_NO_PROJECT), not that
+    // local transcription is unavailable on the host (503), which reads as a
+    // broken installation (2026-12-30 audit).
+    let server = home_server();
+    for path in ["/api/transcription/models", "/api/transcription/model"] {
+        let reply = request(
+            server.address(),
+            &format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n"),
+            b"",
+        );
+        assert_eq!(reply.status, 409, "{path}");
+        let body = reply.json();
+        assert_eq!(body["code"], "WEB_NO_PROJECT", "{path}: {body}");
+        assert!(
+            body["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("project")),
+            "{path}: the message names the missing project: {body}"
+        );
+    }
 }

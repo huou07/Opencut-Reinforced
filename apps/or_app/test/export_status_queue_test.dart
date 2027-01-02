@@ -13,6 +13,7 @@ ProjectExportQueueItem _item(
   int current = 0,
   int total = 300,
   int position = 0,
+  double? fpsNow,
 }) => ProjectExportQueueItem(
   jobId: id,
   projectId: 'project-$project',
@@ -30,6 +31,7 @@ ProjectExportQueueItem _item(
   totalFrames: BigInt.from(total),
   positionInQueue: position,
   errorMessage: status == 'failed' ? 'Encoder failed' : null,
+  fpsNow: fpsNow,
 );
 
 Widget _topBar({
@@ -310,5 +312,53 @@ void main() {
     expect(find.textContaining('10-bit'), findsOneWidget);
     expect(find.textContaining('aac 320 kbps'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the running queue row shows the measured export fps', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final queue = ValueNotifier<ProjectExportQueueSnapshot>(
+      ProjectExportQueueSnapshot(
+        running: _item(
+          'run-1',
+          'running',
+          current: 120,
+          total: 300,
+          fpsNow: 42.5,
+        ),
+      ),
+    );
+    addTearDown(queue.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 390,
+            height: 760,
+            child: ExportStatusQueuePanel(
+              queue: queue,
+              onCancel: (id) async {},
+              onReorder: (id, index) async {},
+              onClearFinished: () async {},
+              onClose: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('120/300 · 42.5 fps'), findsOneWidget);
+
+    // A job with no measured rate keeps the compact count only.
+    queue.value = ProjectExportQueueSnapshot(
+      running: _item('run-1', 'running', current: 120, total: 300),
+    );
+    await tester.pump();
+    final label = tester.widget<Text>(
+      find.byKey(const ValueKey('export-queue-running-progress')),
+    );
+    expect(label.data, '120/300');
   });
 }

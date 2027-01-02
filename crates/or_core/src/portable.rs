@@ -21,6 +21,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 pub const AUTHORING_BUNDLE_FORMAT: &str = "or-authoring-bundle";
 pub const CURRENT_AUTHORING_BUNDLE_SCHEMA_VERSION: u32 = 1;
@@ -929,6 +930,14 @@ impl From<&PortableError> for String {
 // Compression and path helpers
 // ---------------------------------------------------------------------------
 
+/// Compression name for a zlib-compressed blob whose payload is base64 text in
+/// memory (and in the legacy `<= 21` JSON files).
+pub(crate) const BLOB_COMPRESSION_ZLIB_BASE64: &str = "zlib+base64";
+/// Payload stored as-is: an uncompressible source (MP3, JPG, GLB, MP4) is kept
+/// raw instead of being inflated through zlib and base64 (schema 22; legacy
+/// files only carry `zlib+base64`).
+pub(crate) const BLOB_COMPRESSION_RAW: &str = "raw";
+
 pub(crate) fn compress_bytes(bytes: &[u8]) -> Result<BundleBlob, PortableError> {
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
     encoder
@@ -937,34 +946,86 @@ pub(crate) fn compress_bytes(bytes: &[u8]) -> Result<BundleBlob, PortableError> 
     let compressed = encoder
         .finish()
         .map_err(|error| PortableError::Io(error.to_string()))?;
-    Ok(BundleBlob {
-        compression: "zlib+base64".to_owned(),
-        data: BASE64.encode(compressed),
-        bytes: bytes.len() as u64,
-    })
+    // Only keep the compressed form when it actually saves bytes. Compressing
+    // an already-compressed source (MP3/JPG/GLB/MP4) never shrinks it and used
+    // to make the embedded copy 1.29–1.33x its own size once base64 was applied
+    // (2026-12-28 audit).
+    if compressed.len() < bytes.len() {
+        Ok(BundleBlob {
+            compression: BLOB_COMPRESSION_ZLIB_BASE64.to_owned(),
+            data: BASE64.encode(compressed),
+            bytes: bytes.len() as u64,
+        })
+    } else {
+        Ok(BundleBlob {
+            compression: BLOB_COMPRESSION_RAW.to_owned(),
+            data: BASE64.encode(bytes),
+            bytes: bytes.len() as u64,
+        })
+    }
 }
 
 pub(crate) fn decompress_blob(blob: &BundleBlob) -> Result<Vec<u8>, PortableError> {
-    if blob.compression != "zlib+base64" {
-        return Err(PortableError::UnsupportedCompression);
-    }
     if blob.bytes as usize > MAX_BUNDLE_SOURCE_BYTES.max(MAX_ASSISTANT_TOTAL_BYTES) {
         return Err(PortableError::BundleTooLarge);
     }
-    let compressed = BASE64
+    let payload = BASE64
         .decode(blob.data.as_bytes())
         .map_err(|_| PortableError::ArchiveUnreadable)?;
-    let mut decoder = ZlibDecoder::new(compressed.as_slice());
-    let mut bytes = Vec::new();
-    decoder
-        .by_ref()
-        .take(blob.bytes.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|_| PortableError::ArchiveUnreadable)?;
-    if bytes.len() as u64 != blob.bytes {
-        return Err(PortableError::ArchiveUnreadable);
+    match blob.compression.as_str() {
+        BLOB_COMPRESSION_ZLIB_BASE64 | "zlib" => {
+            let mut decoder = ZlibDecoder::new(payload.as_slice());
+            let mut bytes = Vec::new();
+            decoder
+                .by_ref()
+                .take(blob.bytes.saturating_add(1))
+                .read_to_end(&mut bytes)
+                .map_err(|_| PortableError::ArchiveUnreadable)?;
+            if bytes.len() as u64 != blob.bytes {
+                return Err(PortableError::ArchiveUnreadable);
+            }
+            Ok(bytes)
+        }
+        BLOB_COMPRESSION_RAW => {
+            if payload.len() as u64 != blob.bytes {
+                return Err(PortableError::ArchiveUnreadable);
+            }
+            Ok(payload)
+        }
+        _ => Err(PortableError::UnsupportedCompression),
     }
-    Ok(bytes)
+}
+
+/// The bytes a blob keeps on disk in the schema-22 blob store: the zlib stream
+/// for a compressed blob, the raw bytes otherwise (no base64 layer).
+pub(crate) fn blob_store_payload(blob: &BundleBlob) -> Result<(String, Vec<u8>), PortableError> {
+    let payload = BASE64
+        .decode(blob.data.as_bytes())
+        .map_err(|_| PortableError::ArchiveUnreadable)?;
+    let stored = match blob.compression.as_str() {
+        BLOB_COMPRESSION_ZLIB_BASE64 | "zlib" => "zlib",
+        BLOB_COMPRESSION_RAW => "raw",
+        _ => return Err(PortableError::UnsupportedCompression),
+    };
+    Ok((stored.to_owned(), payload))
+}
+
+/// Rebuilds the in-memory blob form from a schema-22 blob store payload.
+pub(crate) fn blob_from_store_payload(
+    compression: &str,
+    payload: Vec<u8>,
+    bytes: u64,
+) -> Result<BundleBlob, PortableError> {
+    let memory_compression = match compression {
+        "zlib" => BLOB_COMPRESSION_ZLIB_BASE64,
+        BLOB_COMPRESSION_RAW => BLOB_COMPRESSION_RAW,
+        _ => return Err(PortableError::UnsupportedCompression),
+    };
+    Ok(BundleBlob {
+        compression: memory_compression.to_owned(),
+        data: BASE64.encode(payload),
+        bytes,
+    })
 }
 
 pub fn is_sha256_hex(value: &str) -> bool {
@@ -1374,6 +1435,189 @@ fn read_bounded_source(path: &Path) -> Result<Vec<u8>, String> {
     })
 }
 
+/// One source file's bytes, or the digest of bytes already known.
+///
+/// `sync_portable_data` runs on every open and every save. For a large source
+/// (a narration WAV, a model) reading and hashing it is most of the sync cost
+/// even when its blob is already in the bundle. When the file's identity stamp
+/// still matches the digest remembered for it (see `source_digest_cache`) the
+/// bytes are not read again: the draft carries only the digest and length and
+/// the old bundle's blob is reused. A stamp that moved — size, modified time,
+/// and on unix inode and change time — falls back to reading and hashing the
+/// file, so a changed source is always re-bundled.
+struct SourceBytes {
+    bytes: Option<Vec<u8>>,
+    digest: String,
+    len: usize,
+    /// The file the bytes came from; used only if a cached digest turns out to
+    /// name a blob the old bundle does not carry after all.
+    path: Option<PathBuf>,
+}
+
+impl SourceBytes {
+    fn from_bytes(bytes: Vec<u8>) -> Self {
+        let digest = sha256_hex(&bytes);
+        Self {
+            len: bytes.len(),
+            bytes: Some(bytes),
+            digest,
+            path: None,
+        }
+    }
+
+    fn with_path(mut self, path: &Path) -> Self {
+        self.path = Some(path.to_path_buf());
+        self
+    }
+}
+
+/// Only files at least this large use the digest cache: below it a read+hash
+/// is cheaper than the cache bookkeeping.
+const SOURCE_DIGEST_CACHE_THRESHOLD: u64 = 64 * 1024;
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+struct SourceDigestEntry {
+    len: u64,
+    modified_ns: u128,
+    inode: u64,
+    changed_ns: i128,
+    digest: String,
+}
+
+fn source_stamp_key(metadata: &std::fs::Metadata) -> SourceDigestEntry {
+    let modified_ns = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let (inode, changed_ns) = or_platform::host().file_change_identity(metadata);
+    SourceDigestEntry {
+        len: metadata.len(),
+        modified_ns,
+        inode,
+        changed_ns,
+        digest: String::new(),
+    }
+}
+
+fn source_digest_cache() -> &'static Mutex<HashMap<String, SourceDigestEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, SourceDigestEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(load_source_digest_cache()))
+}
+
+fn source_digest_cache_file() -> Option<PathBuf> {
+    or_platform::host()
+        .app_cache_root()
+        .map(|root| root.join("bundle-source-digests.json"))
+}
+
+fn load_source_digest_cache() -> HashMap<String, SourceDigestEntry> {
+    source_digest_cache_file()
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn save_source_digest_cache(cache: &HashMap<String, SourceDigestEntry>) {
+    let Some(file) = source_digest_cache_file() else {
+        return;
+    };
+    let Some(parent) = file.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let Ok(text) = serde_json::to_string(cache) else {
+        return;
+    };
+    let temporary = file.with_extension(format!("json.tmp-{}", std::process::id()));
+    if std::fs::write(&temporary, text).is_ok() {
+        let _ = std::fs::rename(&temporary, &file);
+    }
+}
+
+fn source_cache_key(path: &Path) -> String {
+    path.canonicalize()
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Reads one bundle source, reusing the known digest when the file is unchanged.
+///
+/// A cached digest is only accepted when the file's stamp equals the stamp it
+/// was computed for and the old bundle already holds the blob that digest
+/// names: otherwise the bytes are read and hashed as before.
+fn read_bundle_source(path: &Path) -> Result<SourceBytes, String> {
+    let metadata = std::fs::metadata(path).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => "file not found".to_owned(),
+        std::io::ErrorKind::PermissionDenied => "permission denied".to_owned(),
+        _ => "file metadata could not be read".to_owned(),
+    })?;
+    if !metadata.is_file() {
+        return Err("not a regular file".to_owned());
+    }
+    if metadata.len() > MAX_BUNDLE_SOURCE_BYTES as u64 {
+        return Err("source exceeds the bundle file-size limit".to_owned());
+    }
+    if metadata.len() >= SOURCE_DIGEST_CACHE_THRESHOLD {
+        let key = source_cache_key(path);
+        let mut stamp = source_stamp_key(&metadata);
+        if let Ok(cache) = source_digest_cache().lock()
+            && let Some(entry) = cache.get(&key)
+            && entry.len == stamp.len
+            && entry.modified_ns == stamp.modified_ns
+            && entry.inode == stamp.inode
+            && entry.changed_ns == stamp.changed_ns
+        {
+            return Ok(SourceBytes {
+                bytes: None,
+                digest: entry.digest.clone(),
+                len: entry.len as usize,
+                path: Some(path.to_path_buf()),
+            });
+        }
+        stamp.digest.clear();
+        // Remember the stamp after hashing below through `remember_source_digest`.
+        let bytes = std::fs::read(path).map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => "file not found".to_owned(),
+            std::io::ErrorKind::PermissionDenied => "permission denied".to_owned(),
+            _ => "file could not be read".to_owned(),
+        })?;
+        let source = SourceBytes::from_bytes(bytes).with_path(path);
+        remember_source_digest(&key, &stamp, &source.digest);
+        return Ok(source);
+    }
+    let bytes = std::fs::read(path).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => "file not found".to_owned(),
+        std::io::ErrorKind::PermissionDenied => "permission denied".to_owned(),
+        _ => "file could not be read".to_owned(),
+    })?;
+    Ok(SourceBytes::from_bytes(bytes).with_path(path))
+}
+
+fn remember_source_digest(key: &str, stamp: &SourceDigestEntry, digest: &str) {
+    let Ok(mut cache) = source_digest_cache().lock() else {
+        return;
+    };
+    let entry = SourceDigestEntry {
+        digest: digest.to_owned(),
+        ..stamp.clone()
+    };
+    if cache.get(key) == Some(&entry) {
+        return;
+    }
+    // Bound the cache so a long-lived machine does not accumulate every file
+    // ever bundled; the newest 512 entries are plenty for a person's projects.
+    if cache.len() >= 512 {
+        cache.clear();
+    }
+    cache.insert(key.to_owned(), entry);
+    save_source_digest_cache(&cache);
+}
+
 fn motion_dependency_paths(bytes: &[u8]) -> Vec<String> {
     let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
         return Vec::new();
@@ -1488,7 +1732,10 @@ fn model_dependency_paths(model_path: &Path, model_name: &str, bytes: &[u8]) -> 
 
 struct SourceDraft {
     entry: BundleSourceEntry,
-    bytes: Vec<u8>,
+    /// `None` when the digest came from the cache and the old bundle's blob is
+    /// reused (see `SourceBytes`).
+    bytes: Option<Vec<u8>>,
+    path: Option<PathBuf>,
 }
 
 struct BundleBuilder<'a> {
@@ -1621,11 +1868,12 @@ impl<'a> BundleBuilder<'a> {
         id: String,
         kind: BundleSourceKind,
         preferred_path: &str,
-        bytes: Vec<u8>,
+        source: SourceBytes,
         role: Option<BundleRelationRole>,
         media_id: Option<MediaId>,
     ) -> Option<String> {
-        if bytes.len() > MAX_BUNDLE_SOURCE_BYTES {
+        let len = source.len;
+        if len > MAX_BUNDLE_SOURCE_BYTES {
             self.add_missing(
                 Some(id),
                 media_id,
@@ -1648,11 +1896,9 @@ impl<'a> BundleBuilder<'a> {
         let existing_bytes = self
             .sources
             .get(&id)
-            .map(|draft| draft.bytes.len())
+            .map(|draft| draft.entry.size_bytes as usize)
             .unwrap_or(0);
-        if self.total_bytes.saturating_sub(existing_bytes) + bytes.len()
-            > MAX_BUNDLE_TOTAL_SOURCE_BYTES
-        {
+        if self.total_bytes.saturating_sub(existing_bytes) + len > MAX_BUNDLE_TOTAL_SOURCE_BYTES {
             self.add_missing(
                 Some(id),
                 media_id,
@@ -1662,26 +1908,30 @@ impl<'a> BundleBuilder<'a> {
             );
             return None;
         }
-        let digest = sha256_hex(&bytes);
+        let digest = source.digest.clone();
+        let bytes = source.bytes;
+        let path = source.path;
         let old_matching = self
             .old_source_by_id(&id)
             .filter(|old| old.kind == kind && old.digest == digest && old.is_valid())
             .cloned();
         let entry = if let Some(existing) = self.sources.get_mut(&id) {
-            if existing.bytes != bytes {
-                existing.bytes = bytes.clone();
+            if existing.entry.digest != digest || existing.entry.size_bytes != len as u64 {
+                existing.bytes = bytes;
+                existing.path = path;
                 existing.entry.digest = digest.clone();
-                existing.entry.size_bytes = bytes.len() as u64;
+                existing.entry.size_bytes = len as u64;
             }
             existing.entry.clone()
         } else if let Some(old) = old_matching.filter(|old| !self.used_paths.contains(&old.path)) {
             self.used_paths.insert(old.path.clone());
-            self.total_bytes += bytes.len();
+            self.total_bytes += len;
             self.sources.insert(
                 id.clone(),
                 SourceDraft {
                     entry: old.clone(),
                     bytes,
+                    path,
                 },
             );
             old
@@ -1691,20 +1941,21 @@ impl<'a> BundleBuilder<'a> {
             } else {
                 preferred_path.to_owned()
             };
-            let path = self.allocate_path(&preferred);
+            let path_str = self.allocate_path(&preferred);
             let entry = BundleSourceEntry {
                 id: id.clone(),
                 kind,
-                path,
+                path: path_str,
                 digest,
-                size_bytes: bytes.len() as u64,
+                size_bytes: len as u64,
             };
-            self.total_bytes += bytes.len();
+            self.total_bytes += len;
             self.sources.insert(
                 id.clone(),
                 SourceDraft {
                     entry: entry.clone(),
                     bytes,
+                    path,
                 },
             );
             entry
@@ -1800,7 +2051,7 @@ impl<'a> BundleBuilder<'a> {
                         source_id.clone(),
                         source.kind,
                         &source.path,
-                        bytes,
+                        SourceBytes::from_bytes(bytes),
                         Some(role),
                         Some(media_id),
                     );
@@ -1845,7 +2096,7 @@ fn collect_bundle(
                 id,
                 BundleSourceKind::Shader,
                 &path,
-                shader.source().as_bytes().to_vec(),
+                SourceBytes::from_bytes(shader.source().as_bytes().to_vec()),
                 None,
                 None,
             )
@@ -1862,7 +2113,7 @@ fn collect_bundle(
             "animation:timeline".to_owned(),
             BundleSourceKind::Animation,
             "sources/animation/timeline.json",
-            bytes,
+            SourceBytes::from_bytes(bytes),
             None,
             None,
         );
@@ -1874,7 +2125,7 @@ fn collect_bundle(
         if let Some((relative, source_path)) = item.project_owned_media_file(project_dir) {
             let source_id = format!("media:{media_id}");
             let preferred = format!("sources/{relative}");
-            match read_bounded_source(&source_path) {
+            match read_bundle_source(&source_path) {
                 Ok(bytes) => {
                     let _ = builder.add_source(
                         source_id,
@@ -1907,7 +2158,7 @@ fn collect_bundle(
                         source_id.clone(),
                         BundleSourceKind::Scene3d,
                         &path,
-                        scene.as_bytes().to_vec(),
+                        SourceBytes::from_bytes(scene.as_bytes().to_vec()),
                         Some(BundleRelationRole::Scene3dDocument),
                         Some(media_id),
                     )
@@ -1943,17 +2194,19 @@ fn collect_bundle(
                                     model_key.clone(),
                                     BundleSourceKind::Model,
                                     &preferred,
-                                    bytes,
+                                    SourceBytes::from_bytes(bytes),
                                     Some(BundleRelationRole::Dependency),
                                     Some(media_id),
                                 )
                                 .is_some()
                             {
-                                // A `.gltf` or `.obj` can name sidecar files.
+                                // A `.gltf` or `.obj` can name sidecar files. The model
+                                // source is always read whole (it is parsed here), so its
+                                // draft carries the bytes.
                                 if let Some(entry) = builder
                                     .sources
                                     .get(&format!("model:{clean_model}"))
-                                    .map(|draft| draft.bytes.clone())
+                                    .and_then(|draft| draft.bytes.clone())
                                 {
                                     for dependency in
                                         model_dependency_paths(&model_path, &clean_model, &entry)
@@ -1968,7 +2221,7 @@ fn collect_bundle(
                                             clean_model, dependency
                                         );
                                         let key = format!("modeldep:{clean_model}:{dependency}");
-                                        match read_bounded_source(&dependency_path) {
+                                        match read_bundle_source(&dependency_path) {
                                             Ok(bytes) => {
                                                 builder.add_source(
                                                     key,
@@ -2005,7 +2258,7 @@ fn collect_bundle(
                                             old.id.clone(),
                                             BundleSourceKind::Model,
                                             &old.path,
-                                            bytes,
+                                            SourceBytes::from_bytes(bytes),
                                             Some(BundleRelationRole::Dependency),
                                             Some(media_id),
                                         );
@@ -2060,7 +2313,7 @@ fn collect_bundle(
                         let texture_path = project_dir.join(&clean_texture);
                         let preferred = format!("sources/textures/{clean_texture}");
                         let key = format!("texture:{clean_texture}");
-                        match read_bounded_source(&texture_path) {
+                        match read_bundle_source(&texture_path) {
                             Ok(bytes) => {
                                 builder.add_source(
                                     key,
@@ -2109,7 +2362,7 @@ fn collect_bundle(
                                     source_id.clone(),
                                     source_kind,
                                     &preferred,
-                                    bytes.clone(),
+                                    SourceBytes::from_bytes(bytes.clone()),
                                     Some(BundleRelationRole::GeneratedSource),
                                     Some(media_id),
                                 )
@@ -2127,7 +2380,7 @@ fn collect_bundle(
                                         dependency
                                     );
                                     let key = format!("motiondep:{media_id}:{dependency}");
-                                    match read_bounded_source(&dependency_path) {
+                                    match read_bundle_source(&dependency_path) {
                                         Ok(dep_bytes) => {
                                             builder.add_source(
                                                 key,
@@ -2201,7 +2454,7 @@ fn collect_bundle(
                                 source_id.clone(),
                                 source_kind,
                                 &preferred,
-                                bytes.clone(),
+                                SourceBytes::from_bytes(bytes.clone()),
                                 Some(BundleRelationRole::GeneratedSource),
                                 Some(media_id),
                             )
@@ -2219,7 +2472,7 @@ fn collect_bundle(
                                         dependency
                                     );
                                     let key = format!("ledgerdep:{}:{dependency}", link.id());
-                                    match read_bounded_source(&dependency_path) {
+                                    match read_bundle_source(&dependency_path) {
                                         Ok(dep_bytes) => {
                                             builder.add_source(
                                                 key,
@@ -2259,7 +2512,7 @@ fn collect_bundle(
                                     dependency.path()
                                 );
                                 let key = format!("linkdep:{}:{}", link.id(), dependency.path());
-                                match read_bounded_source(&dependency_path) {
+                                match read_bundle_source(&dependency_path) {
                                     Ok(dep_bytes) => {
                                         builder.add_source(
                                             key,
@@ -2430,10 +2683,24 @@ fn collect_bundle(
             {
                 blobs.insert(digest.clone(), previous.clone());
             } else {
-                blobs.insert(digest.clone(), compress_bytes(&draft.bytes)?);
+                let bytes = match draft.bytes {
+                    Some(bytes) => bytes,
+                    // The digest came from the cache, but the old bundle carries
+                    // no blob for it (or a different size): read the file so the
+                    // blob is freshly compressed from its real bytes.
+                    None => {
+                        let path = draft
+                            .path
+                            .clone()
+                            .ok_or_else(|| PortableError::MissingBlob(digest.clone()))?;
+                        read_bounded_source(&path)
+                            .map_err(|_| PortableError::MissingBlob(digest.clone()))?
+                    }
+                };
+                blobs.insert(digest.clone(), compress_bytes(&bytes)?);
             }
         }
-        total_bytes = total_bytes.saturating_add(draft.bytes.len());
+        total_bytes = total_bytes.saturating_add(draft.entry.size_bytes as usize);
         entries.push(draft.entry);
     }
 
@@ -2481,7 +2748,7 @@ fn preserve_old_or_missing(
             old.id.clone(),
             old.kind,
             &old.path,
-            bytes,
+            SourceBytes::from_bytes(bytes),
             Some(BundleRelationRole::GeneratedSource),
             Some(media_id),
         );
@@ -2509,7 +2776,9 @@ fn preserve_old_or_missing(
     false
 }
 
-fn animation_definitions(document: &ProjectDocument) -> Result<Option<Vec<u8>>, PortableError> {
+pub(crate) fn animation_definitions(
+    document: &ProjectDocument,
+) -> Result<Option<Vec<u8>>, PortableError> {
     let mut clips: Vec<Value> = Vec::new();
     let mut collect =
         |timeline: &crate::ProjectTimeline, scope: &str| -> Result<(), PortableError> {
@@ -2566,7 +2835,7 @@ fn animation_definitions(document: &ProjectDocument) -> Result<Option<Vec<u8>>, 
         .map_err(|_| PortableError::InvalidField)
 }
 
-fn bundle_content_hash(manifest: &BundleManifest) -> Result<String, PortableError> {
+pub(crate) fn bundle_content_hash(manifest: &BundleManifest) -> Result<String, PortableError> {
     let mut copy = manifest.clone();
     copy.content_hash.clear();
     let bytes = serde_json::to_vec(&copy).map_err(|_| PortableError::InvalidField)?;

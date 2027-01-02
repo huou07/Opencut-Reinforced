@@ -65,16 +65,57 @@ Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait pos
 // exit code 5 and no message at all. Closing the app first makes the upgrade
 // behave like the macOS one. Setup cannot prompt in silent mode, so it is done
 // here rather than left to CloseApplications.
+procedure KillAppProcesses();
+var
+  Locator, Service, Processes, Process: Variant;
+  Index: Integer;
+  AppDir, ExecPath, Leaf: String;
+  Command: String;
+  ResultCode: Integer;
+  LowerExec: String;
+begin
+  // Only processes whose executable lives INSIDE {app} are stopped. A global
+  // `taskkill /IM ffmpeg.exe` or `/IM or.exe` would also kill the process of a
+  // different installation or an unrelated program that happens to share the
+  // name (a CLI user's own `ffmpeg`). The WMI query reads the actual image path
+  // and skips everything outside this install folder and the uninstaller
+  // itself (which also runs from {app}).
+  AppDir := LowerCase(ExpandConstant('{app}'));
+  if (Length(AppDir) > 0) and (AppDir[Length(AppDir)] <> '\') then
+    AppDir := AppDir + '\';
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('.', 'root\CIMV2');
+    Processes := Service.ExecQuery('SELECT ProcessId, ExecutablePath FROM Win32_Process WHERE ExecutablePath IS NOT NULL');
+    for Index := 0 to Processes.Count - 1 do
+    begin
+      Process := Processes.ItemIndex(Index);
+      ExecPath := String(Process.ExecutablePath);
+      LowerExec := LowerCase(ExecPath);
+      if Pos(AppDir, LowerExec) = 1 then
+      begin
+        Leaf := Copy(LowerExec, Length(AppDir) + 1, MaxInt);
+        if Copy(Leaf, 1, 5) <> 'unins' then
+        begin
+          Command := Format('/F /PID %d', [Integer(Process.ProcessId)]);
+          Log('or: stopping ' + ExecPath + ' (' + Command + ')');
+          Exec('taskkill.exe', Command, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+        end;
+      end;
+    end;
+  except
+    Log('or: WMI enumeration failed: ' + GetExceptionMessage);
+  end;
+end;
+
 procedure StopRunningApp();
 var
   ResultCode: Integer;
   AppPath: String;
   Attempt: Integer;
 begin
-  Log('or: stopping a running copy before touching files');
-  Exec('taskkill.exe', '/F /IM {#AppExe}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec('taskkill.exe', '/F /IM or.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec('taskkill.exe', '/F /IM or-whisper-provider.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Log('or: stopping a running copy under {app} before touching files');
+  KillAppProcesses();
   // Ending a process is not the same as releasing its image sections: Windows
   // keeps every loaded DLL mapped for a moment after the process object is
   // gone, so a wait for the process alone still let the uninstaller run into

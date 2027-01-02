@@ -13,6 +13,7 @@ import 'assistant_controller.dart';
 import 'assistant_models.dart';
 import 'assistant_settings.dart';
 import 'assistant_workspace_dialog.dart';
+import '../updates/resource_center.dart';
 
 Future<void> showAssistantSettingsDialog({
   required BuildContext context,
@@ -72,6 +73,14 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
   bool _detecting = false;
   String? _saveError;
 
+  /// The harness kind whose ACP adapter can be installed in place right now
+  /// (reported by the host status: a CLI without its adapter, or a harness
+  /// whose adapter OR installs into its own folder). Empty when none.
+  String _installableAdapterKind = '';
+  String _installableAdapterLabel = '';
+  bool _installingAdapter = false;
+  String _installMessage = '';
+
   @override
   void initState() {
     super.initState();
@@ -91,38 +100,127 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
   Future<void> _downloadHarness() async {
     final url = harnessDownloadUrl(_harnessKind);
     try {
-      await HostPlatform.current().openExternal(url);
+      if (kIsWeb) {
+        await const ResourceCenterService().openUrl(url);
+      } else {
+        await HostPlatform.current().openExternal(url);
+      }
     } catch (_) {
       // No browser or no default handler. Opening a download page is a
       // convenience, so a host that cannot do it must not break the dialog.
     }
   }
 
+  /// One-step action: install the missing ACP adapter into OR's own folder on
+  /// the host and connect the Assistant with it. The host runs npm itself into
+  /// `<app_data_root>/assistant/adapters/<kind>` (no sudo/Admin); afterwards the
+  /// status is refreshed and the Assistant connects, or the real stderr tail is
+  /// shown.
+  Future<void> _installAdapterAndConnect() async {
+    if (_installingAdapter) return;
+    final kind = _installableAdapterKind;
+    if (kind.isEmpty) return;
+    setState(() {
+      _installingAdapter = true;
+      _installMessage = 'Installing the $kind ACP adapter into OR\'s folder…';
+    });
+    final answer = await widget.controller.installAcpAdapterAndConnect(kind);
+    if (!mounted) return;
+    final ok = answer['ok'] == true;
+    final message = ok
+        ? answer['connected'] == true
+              ? 'Installed the ACP adapter and connected the Assistant.'
+              : answer['connect_error'] is Map
+              ? 'Installed the ACP adapter, but connecting failed: '
+                    '${(answer['connect_error'] as Map)['message'] ?? ''}'
+              : 'Installed the ACP adapter. Connect the Assistant to use it.'
+        : '${answer['message'] ?? 'The ACP adapter could not be installed.'}';
+    setState(() {
+      _installingAdapter = false;
+      _installMessage = message;
+      if (ok) {
+        // The host now has the adapter: refresh the status so the row shows
+        // the harness as available and the action goes away.
+        _installableAdapterKind = '';
+        _installableAdapterLabel = '';
+      }
+    });
+    if (ok) {
+      await _detect();
+    }
+  }
+
   Future<void> _detect() async {
     if (_detecting) return;
-    if (kIsWeb) {
+    if (widget.controller.hostBacked) {
       setState(() => _detecting = true);
       try {
         final status = await widget.controller.detectRemoteAssistant();
         final raw = status['harnesses'];
         final found = <String>[];
+        final missingAdapters = <String>[];
+        // The first harness whose ACP adapter OR can install in place:
+        // a separate-adapter kind (`missing_adapter == true`) or a harness the
+        // host reports as `acp_installable` that is not available yet.
+        String installableKind = '';
+        String installableLabel = '';
         if (raw is List) {
           for (final item in raw) {
-            if (item is! Map || item['available'] != true) continue;
+            if (item is! Map) continue;
             final label = item['label'] ?? item['kind'] ?? 'harness';
-            final path = item['path'];
-            found.add(
-              path is String && path.isNotEmpty ? '$label at $path' : '$label',
-            );
+            final kind = item['kind'] is String ? item['kind'] as String : '';
+            final installable = item['acp_installable'] == true;
+            final available = item['available'] == true;
+            if (available) {
+              final path = item['path'];
+              found.add(
+                path is String && path.isNotEmpty
+                    ? '$label at $path'
+                    : '$label',
+              );
+            } else if (item['missing_adapter'] == true) {
+              final adapter = item['adapter_command'];
+              final cli = item['base_command'];
+              missingAdapters.add(
+                installable
+                    ? '$cli is installed but the ACP adapter `$adapter` is '
+                          'missing — OR can install it for you'
+                    : '$cli is installed but the ACP adapter `$adapter` is '
+                          'missing (for example: npm install -g $adapter)',
+              );
+              if (installable && installableKind.isEmpty) {
+                installableKind = kind;
+                installableLabel = '$label';
+              }
+            } else if (!available &&
+                installable &&
+                kind.isNotEmpty &&
+                installableKind.isEmpty) {
+              // No CLI and no adapter yet, but OR can install the whole package
+              // into its own folder: offer the same one-step action.
+              installableKind = kind;
+              installableLabel = '$label';
+            }
           }
         }
         if (!mounted) return;
+        final sandboxed = status['sandboxed'] == true;
         setState(() {
           _detecting = false;
-          _detection = found.isEmpty
+          _installableAdapterKind = sandboxed ? '' : installableKind;
+          _installableAdapterLabel = sandboxed ? '' : installableLabel;
+          _detection = sandboxed
+              ? 'The Assistant cannot start an ACP harness inside the Flatpak '
+                    'sandbox. Use the .deb build for the Assistant.'
+              : found.isEmpty && missingAdapters.isEmpty
               ? 'The host found no ACP harness. Install one where the host '
                     'runs, or choose a custom command there.'
-              : 'The host can start: ${found.join('; ')}.';
+              : [
+                  if (found.isNotEmpty)
+                    'The host can start: ${found.join('; ')}.',
+                  if (missingAdapters.isNotEmpty)
+                    'Missing ACP adapter: ${missingAdapters.join('; ')}.',
+                ].join(' ');
         });
       } catch (error) {
         if (!mounted) return;
@@ -134,6 +232,15 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
       return;
     }
     setState(() => _detecting = true);
+    if (HostPlatform.current().isFlatpakSandbox) {
+      setState(() {
+        _detecting = false;
+        _detection =
+            'The Assistant cannot start an ACP harness inside the Flatpak '
+            'sandbox. Use the .deb build for the Assistant.';
+      });
+      return;
+    }
     final current = widget.controller.settings;
     // Detect for the harness the dropdown is showing, not for the preferred
     // family: choosing Codex and pressing Detect must look for Codex.
@@ -181,7 +288,7 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
 
   String _installHint(AssistantHarnessKind kind) => switch (kind) {
     AssistantHarnessKind.codex =>
-      '; install the adapter with npm i -g @zed-industries/codex-acp',
+      '; install the adapter with npm i -g @agentclientprotocol/codex-acp',
     AssistantHarnessKind.claudeCode =>
       '; install the adapter with npm i -g @zed-industries/claude-code-acp',
     AssistantHarnessKind.opencode => '; install it from opencode.ai',
@@ -255,7 +362,7 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
   }
 
   String _workspaceDescription() {
-    if (kIsWeb) {
+    if (widget.controller.hostBacked) {
       return switch (_workspaceMode) {
         AssistantWorkspaceMode.agent =>
           "The host's installed agent workspace with AGENTS.md, guides, "
@@ -324,15 +431,7 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
                 ),
                 items: [
                   for (final kind in AssistantHarnessKind.values)
-                    DropdownMenuItem(
-                      value: kind,
-                      enabled: !kIsWeb || kind != AssistantHarnessKind.custom,
-                      child: Text(
-                        kIsWeb && kind == AssistantHarnessKind.custom
-                            ? 'Custom ACP command (desktop only)'
-                            : kind.label,
-                      ),
-                    ),
+                    DropdownMenuItem(value: kind, child: Text(kind.label)),
                 ],
                 onChanged: (value) {
                   if (value == null) return;
@@ -351,10 +450,10 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
                 keyName: 'assistant-settings-harness',
                 label: 'Harness executable',
                 controller: _harness,
-                hint: kIsWeb
-                    ? 'Resolved on the host — edit on desktop'
+                hint: widget.controller.hostBacked
+                    ? 'Resolved on the host — leave empty to auto-detect'
                     : 'Found automatically when empty',
-                enabled: !kIsWeb,
+                enabled: true,
               ),
               if (_detection.isNotEmpty) ...[
                 const SizedBox(height: OrSpacing.x1),
@@ -367,15 +466,56 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
                   ),
                 ),
               ],
+              if (widget.controller.hostBacked &&
+                  _installableAdapterKind.isNotEmpty) ...[
+                const SizedBox(height: OrSpacing.x2),
+                Row(
+                  children: [
+                    FilledButton(
+                      key: const ValueKey('assistant-settings-install-acp'),
+                      onPressed: _installingAdapter
+                          ? null
+                          : _installAdapterAndConnect,
+                      child: Text(
+                        _installingAdapter
+                            ? 'Installing ACP adapter…'
+                            : 'Install ACP & Connect',
+                      ),
+                    ),
+                    const SizedBox(width: OrSpacing.x2),
+                    Expanded(
+                      child: Text(
+                        'Installs $_installableAdapterLabel and its ACP adapter '
+                        'into OR\'s own folder, then connects the Assistant.',
+                        style: const TextStyle(
+                          color: OrColors.textMuted,
+                          fontSize: OrType.tinySize,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+              if (_installMessage.isNotEmpty) ...[
+                const SizedBox(height: OrSpacing.x1),
+                Text(
+                  _installMessage,
+                  key: const ValueKey('assistant-settings-install-message'),
+                  style: const TextStyle(
+                    color: OrColors.textMuted,
+                    fontSize: OrType.tinySize,
+                  ),
+                ),
+              ],
               const SizedBox(height: OrSpacing.x3),
               _field(
                 keyName: 'assistant-settings-or-cli',
                 label: 'or CLI',
                 controller: _orCli,
-                hint: kIsWeb
-                    ? 'Resolved on the host — edit on desktop'
+                hint: widget.controller.hostBacked
+                    ? 'Resolved on the host — found beside the app or on PATH'
                     : 'Auto-detected from the checkout or PATH',
-                enabled: !kIsWeb,
+                enabled: !widget.controller.hostBacked,
               ),
               const SizedBox(height: OrSpacing.x3),
               DropdownButtonFormField<AssistantWorkspaceMode>(

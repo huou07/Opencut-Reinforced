@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/project/project_gateway.dart';
 import 'package:or_app/shell/project_tabs.dart';
@@ -159,6 +161,47 @@ void main() {
       expect(loaded.tabs.single.path, '/a.orproj');
       expect(loaded.activeProjectId, 'id');
       expect(store.saves, 1);
+    });
+  });
+
+  group('watching the canonical tab file', () {
+    test('the memory store has no watch, so the shell keeps its fallback', () {
+      expect(MemorySessionStore().watch(), isNull);
+    });
+
+    test('an atomic temp+rename of tabs.json emits a change', () async {
+      // The browser writes the canonical workspace atomically (temp file +
+      // rename), which replaces the inode; watching the FILE loses the event,
+      // so the store watches the support directory and filters on tabs.json.
+      // This lane pins that an atomic replacement is reported (the fix for the
+      // 1.5 s polling timer in the 2026-12-28 audit).
+      final directory = await Directory.systemTemp.createTemp('or-tabs-watch-');
+      addTearDown(() => directory.delete(recursive: true));
+      final store = PersistentSessionStore(
+        supportDirectory: () async => directory,
+      );
+      final stream = store.watch();
+      expect(stream, isNotNull);
+      final changes = <int>[];
+      final subscription = stream!.listen((_) => changes.add(changes.length));
+      addTearDown(subscription.cancel);
+      // Give the directory watch a moment to arm.
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      final tabs = File(
+        '${directory.path}${Platform.pathSeparator}${PersistentSessionStore.fileName}',
+      );
+      final temp = File('${tabs.path}.tmp-test');
+      await temp.writeAsString('{"tabs": []}');
+      await temp.rename(tabs.path);
+      final deadline = DateTime.now().add(const Duration(seconds: 4));
+      while (changes.isEmpty && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(
+        changes,
+        isNotEmpty,
+        reason: 'an atomic rename of tabs.json must wake the workspace sync',
+      );
     });
   });
 

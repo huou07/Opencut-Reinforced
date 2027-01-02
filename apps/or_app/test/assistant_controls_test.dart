@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/assistant/acp_client.dart';
 import 'package:or_app/assistant/assistant_controller.dart';
@@ -43,6 +44,7 @@ class _ControlClient implements AssistantClient {
   final List<String> prompts = [];
   String? failModelValue;
   String? failReasoningValue;
+  AcpException? selectSessionFailure;
 
   @override
   String? sessionId;
@@ -67,6 +69,12 @@ class _ControlClient implements AssistantClient {
 
   @override
   Future<Map<String, Object?>> remoteStatus() async => const {};
+
+  @override
+  Future<Map<String, Object?>> installAcpAdapter({
+    required String kind,
+    bool connect = true,
+  }) async => const {};
 
   @override
   String get remoteHarnessPath => '';
@@ -163,6 +171,8 @@ class _ControlClient implements AssistantClient {
 
   @override
   Future<void> selectSession(String id) async {
+    final failure = selectSessionFailure;
+    if (failure != null) throw failure;
     if (!_sessions.containsKey(id)) {
       throw const AcpException('No such session.', 'ASSISTANT_SESSION_UNKNOWN');
     }
@@ -876,4 +886,96 @@ void main() {
       });
     },
   );
+
+  testWidgets('sending a prompt clears the composer and ignores the IME echo', (
+    tester,
+  ) async {
+    final (fake, controller) = await _attached();
+    addTearDown(controller.dispose);
+    await _mount(tester, controller);
+    final composer = find.byKey(const ValueKey('assistant-composer'));
+    final field = tester.widget<TextField>(composer);
+    final input = field.controller!;
+
+    await tester.tap(composer);
+    await tester.pump();
+    // Vietnamese Telex: an active composing range when the prompt is sent.
+    input.value = const TextEditingValue(
+      text: 'thêm tiêu đề',
+      selection: TextSelection.collapsed(offset: 12),
+      composing: TextRange(start: 4, end: 12),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('assistant-send')));
+    await tester.pump();
+    expect(fake.prompts, isNotEmpty);
+    expect(input.text, isEmpty);
+    expect(input.value.composing, TextRange.empty);
+
+    // Next frame: the DOM/IME writes the committed sentence back through
+    // updateEditingValue (`controller.value = echo`). The composer must stay
+    // empty instead of showing a copy of the sent prompt.
+    input.value = const TextEditingValue(
+      text: 'thêm tiêu đề',
+      selection: TextSelection.collapsed(offset: 12),
+      composing: TextRange(start: 0, end: 12),
+    );
+    await tester.pump();
+    expect(input.text, isEmpty);
+
+    // A partially re-composed prefix is swallowed as well.
+    input.value = const TextEditingValue(
+      text: 'thêm tiêu',
+      selection: TextSelection.collapsed(offset: 8),
+    );
+    await tester.pump();
+    expect(input.text, isEmpty);
+
+    // Typing a new prompt is accepted normally.
+    await tester.enterText(composer, 'tiếp theo');
+    await tester.pump();
+    expect(input.text, 'tiếp theo');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('sending with the enter key clears the composer too', (
+    tester,
+  ) async {
+    final (fake, controller) = await _attached();
+    addTearDown(controller.dispose);
+    await _mount(tester, controller);
+    final composer = find.byKey(const ValueKey('assistant-composer'));
+    final input = tester.widget<TextField>(composer).controller!;
+    await tester.tap(composer);
+    await tester.pump();
+    await tester.enterText(composer, 'Xin chào');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(fake.prompts.single, contains('Xin chào'));
+    expect(input.text, isEmpty);
+  });
+
+  testWidgets('a refused send keeps the text in the composer', (tester) async {
+    final (fake, controller) = await _attached();
+    addTearDown(controller.dispose);
+    await _mount(tester, controller);
+    // The client is on another session and cannot switch back, so the prompt
+    // never leaves the device.
+    fake.sessionId = 'somewhere-else';
+    fake.selectSessionFailure = const AcpException(
+      'No such session.',
+      'ASSISTANT_SESSION_UNKNOWN',
+    );
+    final composer = find.byKey(const ValueKey('assistant-composer'));
+    final input = tester.widget<TextField>(composer).controller!;
+    await tester.tap(composer);
+    await tester.pump();
+    await tester.enterText(composer, 'giữ lại tôi');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('assistant-send')));
+    await tester.pump();
+    expect(fake.prompts, isEmpty);
+    expect(input.text, 'giữ lại tôi');
+  });
 }

@@ -54,6 +54,19 @@ fi
 require_file "$bundle/or_app" executable
 require_file "$bundle/ffmpeg" executable
 require_file "$bundle/ffprobe" executable
+# A release build carries the SAME payload as the Flatpak: the staged web editor
+# (data/web), the `or` CLI and the bundled Whisper engine+adapter. The debug
+# verification lane packages its debug bundle without them (the 2026-12-30
+# clean-machine audit found the release lane had never staged data/web, so a
+# CI-built .deb could not serve the Web Remote); OR_REQUIRE_RELEASE_PAYLOAD=1,
+# set by the release job, makes the requirements hard there.
+if [[ "${OR_REQUIRE_RELEASE_PAYLOAD:-0}" == "1" ]]; then
+  require_file "$bundle/or" executable
+  require_file "$bundle/whisper-cli" executable
+  require_file "$bundle/or-whisper-provider" executable
+  require_file "$bundle/data/web/index.html" non-empty
+  require_file "$bundle/data/web/main.dart.js" non-empty
+fi
 require_tool dpkg-deb
 require_tool dpkg-shlibdeps
 require_tool readelf
@@ -89,9 +102,47 @@ stage="$work/debian/$package_name"
 runtime="$stage/opt/opencut-reinforced"
 mkdir -p "$stage/DEBIAN" "$stage/usr/share/applications" "$stage/usr/share/doc/$package_name" "$runtime"
 cp -a "$bundle/." "$runtime/"
-# Strip any builder home-directory path embedded in Rust/FFmpeg metadata so
-# release bytes carry no personal build path.
-python3 "$repo_root/scripts/sanitize_bundle_paths.py" "$runtime" "$HOME"
+# Strip any builder home-directory path embedded in Rust/FFmpeg/Flutter metadata
+# and normalise every ELF RUNPATH to the install layout, so release bytes carry
+# no personal build path and no dependency on the build tree or a dev JDK.
+# `OR_BUILDER_HOME` names the real builder home when the packaging step runs
+# under a sandboxed HOME (the local lane's `deb-home`); the script also reads
+# the homes out of the payload itself, so both paths are covered.
+builder_homes=()
+[[ -n "${OR_BUILDER_HOME:-}" ]] && builder_homes+=("$OR_BUILDER_HOME")
+[[ -n "${HOME:-}" ]] && builder_homes+=("$HOME")
+python3 "$repo_root/scripts/sanitize_bundle_paths.py" "$runtime" "${builder_homes[@]}"
+if grep -rlE '/(home|Users)/[A-Za-z0-9._-]+/' "$runtime" >/dev/null 2>&1; then
+  echo "packaging failed: a builder home path survived sanitisation:" >&2
+  grep -rlE '/(home|Users)/[A-Za-z0-9._-]+/' "$runtime" >&2 | sed 's/^/  /' >&2
+  exit 1
+fi
+while IFS= read -r -d '' binary; do
+  readelf -h "$binary" >/dev/null 2>&1 || continue
+  runpath="$(readelf -d "$binary" 2>/dev/null | sed -nE 's/.*\((RUNPATH|RPATH)\).*\[([^]]*)\].*/\2/p')"
+  [[ -z "$runpath" ]] && continue
+  if [[ "$runpath" != \$ORIGIN* ]]; then
+    echo "packaging failed: $binary carries a RUNPATH outside the payload: $runpath" >&2
+    exit 1
+  fi
+done < <(find "$runtime" -type f -print0)
+# The Android JNI asset (libdartjni.so) is a transitive `jni` FFI plugin on
+# Linux that links libjvm.so (a host JDK). Nothing on Linux loads it and a
+# clean machine has no JDK, so it must not ship (2026-12-30 audit). The build
+# drops it from the Linux bundle; this is the packaging-level guard that fails
+# loudly if a bundle still carries the file or an ELF that needs libjvm.so.
+rm -f "$runtime/lib/libdartjni.so" "$runtime/lib/libdartjni.so.*"
+if [[ -e "$runtime/lib/libdartjni.so" ]]; then
+  echo "packaging failed: libdartjni.so could not be removed from the payload" >&2
+  exit 1
+fi
+while IFS= read -r -d '' binary; do
+  readelf -h "$binary" >/dev/null 2>&1 || continue
+  if readelf -d "$binary" 2>/dev/null | grep -q 'libjvm\.so'; then
+    echo "packaging failed: $binary needs libjvm.so (a host JDK), which a clean machine does not have" >&2
+    exit 1
+  fi
+done < <(find "$runtime" -type f -print0)
 # Flutter's build tree can carry owner-only (0700) directory modes; a package
 # installed on a fresh machine must let the desktop user traverse /opt and read
 # the payload, so normalise the copied tree before building the archive.
@@ -165,6 +216,11 @@ version="$app_version+$(cut -c1-12 <<< "$source_sha")"
   printf 'Maintainer: Opencut Reinforced contributors <huou07@users.noreply.github.com>\n'
   printf 'Homepage: https://github.com/huou07/Opencut-Reinforced\n'
   printf 'Depends: %s\n' "$dependencies"
+  # The Flatpak bundles espeak-ng for the voiceover "Installed voices" channel;
+  # the .deb gets the same out of the box through apt's default Recommends
+  # install (2026-12-30: one-click setup parity). The app still works without it
+  # (local VieNeu engine) and says so when the option is absent.
+  printf 'Recommends: espeak-ng\n'
   printf 'Description: Open-source cross-platform video editor\n'
   printf ' Developer Preview build tested on Debian 13 and Ubuntu 24.04 amd64.\n'
 } > "$stage/DEBIAN/control"

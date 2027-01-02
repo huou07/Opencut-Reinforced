@@ -82,7 +82,8 @@ FFmpeg build; harness wall clock is not user latency (debug binding + polls).
 
 | Gap | Status / missing condition |
 |---|---|
-| Flatpak sandbox runtime | BLOCKED on this lab (`bwrap` cannot create namespaces: `CapEff=0`); package builds/installs only |
+| Flatpak sandbox runtime | BLOCKED on this lab (`bwrap` cannot create namespaces: `CapEff=0`); package builds/installs only. The Flatpak is built from the same staged release bundle as the `.deb` (payload parity enforced by `package_linux_flatpak.sh`), with `--filesystem=home;/media;/run/media`, bundled espeak-ng, and an honest refusal for the ACP harness; none of the in-sandbox flows have been run under `flatpak run` here — they need a host/CI with `bwrap` namespaces |
+| Linux `.deb` clean install (2026-12-30) | **verified on this host**: `apt install ./<deb>` from a clean user state — headless web/Web Remote, Desktop GUI, Home panels, v21/v22 projects, timeline edits, recovery, preview/3D, export with fps, upload/download, CLI, assistant, model catalogue; builder paths/RUNPATHs sanitised, no `libdartjni.so`/`libjvm.so`, speech runtime install atomic, TTS/VieNeu without git, one-click caption runtime install, catalog AI-model download, sandbox companion refusal, `WEB_NO_PROJECT` at Home. Flatpak-side equivalents of these flows are unit/static-tested only (see the row above) |
 | NVIDIA/AMD rates | UNVERIFIED: no such device on the three hosts; detection/fallback/encoder ladder tested |
 | Packaged-app surface | Thinner than debug lane: install, launch, `or version`, `or tools list`, one export |
 | Phone-width timeline lane | 48 px lanes at 320 px (4:2 split + 272 px header); two fixes reverted for measured regressions; scroll works |

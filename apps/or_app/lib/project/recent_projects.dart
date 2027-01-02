@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path_provider/path_provider.dart';
+import '../support/host_platform.dart';
 
 const maxRecentProjects = 12;
 const _maxRecentProjectsFileBytes = 128 * 1024;
@@ -98,7 +98,7 @@ class PersistentRecentProjectStore implements RecentProjectStore {
     DateTime Function()? now,
     Future<String?> Function()? reader,
     Future<void> Function(String text)? writer,
-  }) : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory,
+  }) : _supportDirectory = supportDirectory ?? defaultSupportDirectory,
        _now = now ?? DateTime.now,
        // ignore: prefer_initializing_formals
        _reader = reader,

@@ -10,11 +10,15 @@ import 'editor_settings.dart';
 const String editorSettingsStorageKey = 'or.editor-settings.json';
 
 /// The store a browser uses: `localStorage`, which outlives the tab exactly as the
-/// file outlives the window.
-EditorSettingsStore defaultEditorSettingsStore() => EditorSettingsStore(
-  loader: loadBrowserEditorSettings,
-  saver: saveBrowserEditorSettings,
-);
+/// file outlives the window. One instance per page so the store's cache is
+/// shared by the shell and Settings.
+EditorSettingsStore defaultEditorSettingsStore() =>
+    _defaultStore ??= EditorSettingsStore(
+      loader: loadBrowserEditorSettings,
+      saver: saveBrowserEditorSettings,
+    );
+
+EditorSettingsStore? _defaultStore;
 
 /// Reads the stored JSON, or the defaults when nothing (or nothing readable) is
 /// there.

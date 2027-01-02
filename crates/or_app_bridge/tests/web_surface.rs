@@ -15,16 +15,70 @@ use or_app_bridge::api::project::{ProjectHostHandle, create_project};
 use or_scratch::Scratch;
 
 static WEB_SURFACE_LOCK: Mutex<()> = Mutex::new(());
+/// How many test guards are currently active, so the isolated data root is
+/// removed exactly when the last test releases its guard.
+static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// These tests share one process-wide server by product design, so they cannot
 /// run concurrently and each starts from a stopped workspace.
-fn web_surface_test_guard() -> MutexGuard<'static, ()> {
+///
+/// Every test also runs against an isolated app-support and cache root under
+/// the OS temp directory (`OR_DATA_ROOT` / `OR_CACHE_ROOT`, which the shared
+/// contract honours on every host). `create_project` records a recent project
+/// under the app-support root and the bridge caches media artifacts; without
+/// this the test would write into the developer's real
+/// `~/Library/Application Support/io.github.huou07.orApp` (or its Linux twin)
+/// `recent-projects.v1.json` on every `cargo test` run.
+fn isolated_data_root() -> &'static std::path::Path {
+    static ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let root = std::env::temp_dir().join(format!(
+            "or-web-surface-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0)
+        ));
+        let data = root.join("data");
+        let cache = root.join("cache");
+        let _ = std::fs::create_dir_all(&data);
+        let _ = std::fs::create_dir_all(&cache);
+        // SAFETY: every test in this file holds WEB_SURFACE_LOCK while it runs,
+        // and the values are set once per process before any test uses them.
+        unsafe {
+            std::env::set_var("OR_DATA_ROOT", &data);
+            std::env::set_var("OR_CACHE_ROOT", &cache);
+        }
+        root
+    })
+}
+
+fn web_surface_test_guard() -> WebSurfaceGuard {
     let guard = WEB_SURFACE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _ = isolated_data_root();
+    ACTIVE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     or_app_bridge::api::web_surface::reset_web_surface_for_tests()
         .expect("the test surface resets");
-    guard
+    WebSurfaceGuard { _lock: guard }
+}
+
+/// The serialised test guard; removes the isolated data root when the last
+/// test releases it so a test run leaves nothing under the OS temp directory.
+struct WebSurfaceGuard {
+    _lock: MutexGuard<'static, ()>,
+}
+
+impl Drop for WebSurfaceGuard {
+    fn drop(&mut self) {
+        // Incremented on acquire; decremented here. The lock is dropped after
+        // this Drop body, so the decrement is serialised with the next acquire.
+        if ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+            let _ = std::fs::remove_dir_all(isolated_data_root());
+        }
+    }
 }
 
 struct Fixture {
@@ -120,9 +174,9 @@ fn the_bridge_starts_and_stops_the_surface_and_reports_where_it_is() {
     let fixture = Fixture::new("lifecycle");
     let stopped = fixture.handle.web_surface_state().unwrap();
     assert!(!stopped.running);
-    // The default is "auto": loopback plus the host's VPN addresses, never
-    // the open LAN, so the stopped row reports that default instead of 0.0.0.0.
-    assert_eq!(stopped.host, "auto");
+    // Loopback is the default the surface binds when the person has not named an
+    // interface: the stopped row reports that default instead of 0.0.0.0.
+    assert_eq!(stopped.host, "127.0.0.1");
     assert_eq!(stopped.port, 8737);
 
     let port = fixture.start();
@@ -281,7 +335,20 @@ fn the_machine_profile_route_matches_the_native_profile() {
         remote, native,
         "the HTTP route must carry the same fields and values as the native bridge"
     );
-    assert_eq!(remote["adapter_id"], "deb-x86");
+    // The adapter id is the installed host adapter's (`deb-x86` on Linux,
+    // `mac-arm` on Apple Silicon, `win-x86` on Windows x64); the route must
+    // report the same identity the native bridge does, not a hardcoded one.
+    assert!(
+        remote["adapter_id"]
+            .as_str()
+            .is_some_and(|id| id == "deb-x86"
+                || id == "mac-arm"
+                || id == "win-x86"
+                || id == "portable-fallback"),
+        "the route reports the installed host adapter id: {}",
+        remote["adapter_id"]
+    );
+    assert_eq!(remote["adapter_id"], native["adapter_id"]);
     assert!(remote["cpu_model"].as_str().is_some());
     assert!(remote["encoders"].as_array().is_some());
 }
@@ -428,7 +495,7 @@ fn a_browser_gif_upload_converts_and_imports_on_a_real_socket() {
         .expect("the host path")
         .to_owned();
     assert!(
-        source.contains("/media/"),
+        source.contains("/media/") || source.contains("\\media\\"),
         "an upload belongs in the project's own media folder: {source}"
     );
 
@@ -498,7 +565,7 @@ fn a_browser_gif_upload_converts_and_imports_on_a_real_socket() {
 
     let saved = post(port, "/api/save", b"");
     assert_eq!(saved.status, 200);
-    let project_text = std::fs::read_to_string(fixture.scratch.join("remote.orproj"))
+    let project_text = or_core::project_json_text(fixture.scratch.join("remote.orproj"))
         .expect("the saved project file");
     let project: serde_json::Value = serde_json::from_str(&project_text).unwrap();
     let entries = project["project"]["media"].as_array().expect("media rows");
@@ -511,4 +578,202 @@ fn a_browser_gif_upload_converts_and_imports_on_a_real_socket() {
         }),
         "the saved project should own the converted asset portably: {project_text}"
     );
+}
+
+/// Lists the local-IPC runtime directories that carry a descriptor for
+/// `project_id`. A host that is alive owns one; a closed one owns none.
+fn ipc_runtime_dirs_for(project_id: &str) -> Vec<std::path::PathBuf> {
+    let root = or_platform::host()
+        .paths()
+        .runtime_temp_dir
+        .unwrap_or_else(std::env::temp_dir);
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                return false;
+            };
+            if !name.starts_with("or-ipc-") {
+                return false;
+            }
+            std::fs::read_to_string(path.join("endpoint.json"))
+                .ok()
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                .and_then(|value| value["project_id"].as_str().map(str::to_owned))
+                .is_some_and(|id| id == project_id)
+        })
+        .collect()
+}
+
+/// Closing a browser-owned project must stop its local IPC server and drain its
+/// preview runtime, not only mark the shared session closing.
+///
+/// The 2026-12-28 audit measured the leak: `/api/close` on a project the browser
+/// opened left the IPC worker thread holding the live host — and through its
+/// handlers the preview runtime and its decoder sessions — alive, so each
+/// open/play/close cycle kept `av:ffv1`/`av:h264` threads and media file
+/// descriptors forever. The IPC descriptor is the visible half of that: before
+/// the teardown it stayed on disk and answering; after it, the server stops and
+/// its runtime directory is removed.
+#[test]
+fn closing_a_browser_owned_project_stops_its_ipc_server() {
+    let _web = web_surface_test_guard();
+    let scratch = Scratch::new("web-surface-close-teardown");
+    let path = scratch.join("browser-owned.orproj");
+    or_app_bridge::api::web_surface::start_web_surface_detached("127.0.0.1".to_owned(), 0)
+        .expect("the detached surface starts");
+    let port = or_app_bridge::api::web_surface::web_surface_state_detached()
+        .expect("the surface state")
+        .port;
+    let body = serde_json::json!({"path": path.display().to_string(), "name": "Browser Owned"});
+    let created = post(port, "/api/projects/create", body.to_string().as_bytes());
+    assert_eq!(
+        created.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&created.body)
+    );
+    let session: serde_json::Value = serde_json::from_slice(
+        &request(port, "GET /api/session HTTP/1.1\r\nHost: x\r\n\r\n", b"").body,
+    )
+    .expect("a session");
+    let project_id = session["project_id"]
+        .as_str()
+        .expect("project id")
+        .to_owned();
+    let instance_id = session["project_instance_id"]
+        .as_str()
+        .expect("instance id")
+        .to_owned();
+    assert!(
+        !ipc_runtime_dirs_for(&project_id).is_empty(),
+        "an open browser-owned project keeps its local IPC endpoint"
+    );
+
+    let close = post(
+        port,
+        "/api/close",
+        serde_json::json!({"project_instance_id": instance_id, "discard_unsaved": true})
+            .to_string()
+            .as_bytes(),
+    );
+    assert_eq!(
+        close.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&close.body)
+    );
+
+    assert!(
+        ipc_runtime_dirs_for(&project_id).is_empty(),
+        "closing must stop the local IPC server, not leave its endpoint alive"
+    );
+    // The registry entry is gone too: a fresh host may open the same path.
+    let reopened = or_app_bridge::api::project::open_project(path.display().to_string()).is_ok();
+    assert!(
+        reopened,
+        "the closed project must be openable again by a new host"
+    );
+    let _ = or_app_bridge::api::web_surface::reset_web_surface_for_tests();
+}
+
+/// Desktop closes a project the browser was viewing: `/api/session` must report
+/// "no project" (a clean empty session), not stay stuck on the borrowed entry
+/// whose shared host is closing (`503 WEB_SESSION_CLOSING`).
+///
+/// The borrowed entry comes from the canonical `tabs.json` the desktop writes;
+/// on close the desktop marks the shared host closing and removes the tab. The
+/// web workspace's sync used to keep that borrowed entry alive while the tab
+/// file still named it (and its `describe()` then answered `SessionClosing`)
+/// — leaving the page unable to open another project without a restart.
+#[test]
+fn closing_the_desktop_project_clears_the_borrowed_web_session() {
+    let _web = web_surface_test_guard();
+    let mut fixture = Fixture::new("desktop-close-web-session");
+    // A flat directory name (not the scratch path, whose separators would make
+    // `remove_dir_all` leave empty `or-web-surface-sync-<pid>-/tmp` ancestors
+    // behind under the OS temp dir).
+    let scratch_name = fixture
+        .scratch
+        .path()
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let support = std::env::temp_dir().join(format!(
+        "or-web-surface-sync-{}-{scratch_name}",
+        std::process::id(),
+    ));
+    let _ = std::fs::remove_dir_all(&support);
+    // `OR_DATA_ROOT` names the app-support folder itself on every host (the
+    // Linux XDG id folder and the macOS bundle-id folder both collapse to it
+    // under the shared contract), so the canonical `tabs.json` this test writes
+    // is the one the surface reads on either OS.
+    let support_root = support.clone();
+    std::fs::create_dir_all(&support_root).expect("support root");
+    let previous_data_home = std::env::var_os("OR_DATA_ROOT");
+    // SAFETY: this test is serialised by `WEB_SURFACE_LOCK`; the env var is set
+    // for the duration of this single test.
+    unsafe {
+        std::env::set_var("OR_DATA_ROOT", &support);
+    }
+    let tabs_path = support_root.join("tabs.json");
+    let session = fixture.handle.summary().expect("the project describes");
+    let project_id = session.project_id.clone();
+    or_app_bridge::api::workspace_session::save_workspace_session(
+        tabs_path.display().to_string(),
+        vec![or_app_bridge::api::workspace_session::RememberedTab {
+            project_id: project_id.clone(),
+            path: fixture.scratch.join("remote.orproj").display().to_string(),
+            playhead: String::new(),
+            selected_clip_id: None,
+            selected_track_id: None,
+            scroll_pixels: 0,
+            zoom_per_mille: 0,
+            group_id: String::new(),
+        }],
+        project_id.clone(),
+        Vec::new(),
+    )
+    .expect("the canonical tab row writes");
+    or_app_bridge::api::web_surface::set_canonical_workspace_sync_for_tests(true);
+    let port = fixture.start();
+    let opened = request(port, "GET /api/session HTTP/1.1\r\nHost: x\r\n\r\n", b"");
+    assert_eq!(opened.status, 200);
+    let opened_body: serde_json::Value =
+        serde_json::from_slice(&opened.body).expect("a session body");
+    assert_eq!(opened_body["project_id"], project_id);
+
+    // The desktop window closes its project (clean one, no edits).
+    let result = fixture.handle.close(false, false);
+    assert!(result.succeeded, "{}", result.message);
+    let after = request(port, "GET /api/session HTTP/1.1\r\nHost: x\r\n\r\n", b"");
+    assert_eq!(
+        after.status,
+        200,
+        "a closed desktop project must read as an empty session, not WEB_SESSION_CLOSING: {}",
+        String::from_utf8_lossy(&after.body)
+    );
+    let after_body: serde_json::Value =
+        serde_json::from_slice(&after.body).expect("a session body");
+    assert_eq!(
+        after_body["project_id"],
+        serde_json::Value::Null,
+        "the borrowed entry is gone once the desktop host closed"
+    );
+
+    // Restore the environment and the default sync state.
+    // SAFETY: this test binary is single-threaded at this point and this
+    // function is the only reader/writer of OR_DATA_ROOT.
+    unsafe {
+        match previous_data_home {
+            Some(value) => std::env::set_var("OR_DATA_ROOT", value),
+            None => std::env::remove_var("OR_DATA_ROOT"),
+        }
+    }
+    or_app_bridge::api::web_surface::set_canonical_workspace_sync_for_tests(false);
+    let _ = std::fs::remove_dir_all(&support);
 }

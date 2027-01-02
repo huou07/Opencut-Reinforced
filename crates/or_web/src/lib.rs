@@ -8,13 +8,20 @@
 //! responder over the project's own media URIs and a frame relay in front of the
 //! application's preview runtime.
 
+mod acp_install;
 mod assistant;
 mod http;
 mod server;
+mod support_cache;
 mod tts;
 
+pub use acp_install::{
+    AcpAdapterPackage, AdapterInstallError, acp_adapter_package, acp_adapter_packages,
+    adapter_installed_in_place, adapters_root_for_cli, install_acp_adapter_locked,
+};
 pub use assistant::{
     AssistantService, app_support_root, host_preferences, set_host_harness_preferences,
+    shared_assistant_service,
 };
 pub use http::{
     MAX_BODY_BYTES, MAX_HEAD_BYTES, MAX_UPLOAD_BYTES, RangeError, Request, RequestError, Response,
@@ -30,3 +37,4 @@ pub use server::{
     WebServerStatus, WebTranscriptionControl, default_web_bind_addresses, notify_workspace_changed,
     resolve_web_bind_addresses, vpn_ipv4_addresses, workspace_generation,
 };
+pub use support_cache::{prune_directory_to_newest, prune_stale_bak_files};

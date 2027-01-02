@@ -1,6 +1,6 @@
 # Windows — platform notes
 
-Last reviewed: 2026-12-02
+Last reviewed: 2027-01-04
 
 Scope: what is specific to running and shipping Opencut Reinforced on Windows
 (x64, Windows 10 or newer) — toolchain order, installer and portable packaging, the
@@ -9,9 +9,63 @@ traps. Commands are in [operations/local-lab.md](../operations/local-lab.md).
 
 ## What is Windows-specific
 
-- **Backends.** DX12 through `wgpu` on Intel Graphics; H.264 encoding prefers
-  NVENC, then Media Foundation, then software. The IPC transport uses named pipes
-  with protected owner-only DACLs that reject remote clients.
+- **One build command: `or build windows`.** The Windows target's build profile
+  (`crates/or_cli/src/commands/build.rs`) owns the adapter (`or_os_adapter_winx86`),
+  the LGPL codec matrix (oneVPL static QSV, NVENC, AMF, Media Foundation,
+  D3D11VA, `libsvtav1`, VP9, ProRes, FFV1, `tiff`/`exr`, no `libx264`/`libopenh264`),
+  the Vulkan Whisper backend (`GGML_BACKEND_DL` + `GGML_CPU_ALL_VARIANTS`),
+  `dumpbin /IMPORTS` (VC++ runtime collection, no hard-linked vendor DLLs), the
+  PE sanitiser (0 builder paths), `check_app_bundle.py --platform windows` and
+  the Inno Setup per-user `setup.exe`. `or build windows --plan` prints that
+  profile; `--dry-run` fails fast: a "minimal" FFmpeg prefix must never ship. Run
+  `scripts/or_build_and_test.py windows` to build then test. Do not glue
+  FFmpeg/Flutter/Inno commands by hand — run the verb.
+- **Backends.** DX12 through `wgpu`; H.264 encoding order is QSV → NVENC →
+  AMF → Media Foundation → the LGPL software formats (VP9/AV1/ProRes/FFV1).
+  One LGPL FFmpeg 8.1.3 build carries Intel QSV (static oneVPL `vpl.lib`,
+  no `libvpl.dll` at start), NVIDIA NVENC (headers only), AMD AMF (headers
+  only, `amfrt64.dll` at run time), `h264_mf`/`hevc_mf`, D3D11VA decode,
+  `libsvtav1`, `libvpx-vp9`, `prores`, `ffv1`, `aac`, `libopus`, and the
+  `tiff`/`exr` decoders; no `libx264` and no `libopenh264`. The IPC transport
+  uses named pipes with protected owner-only DACLs that reject remote clients.
+- **Whisper.** `whisper-cli.exe` is built from source (whisper.cpp v1.9.4)
+  with `GGML_VULKAN=ON`, `GGML_BACKEND_DL=ON`, `GGML_CPU_ALL_VARIANTS=ON`,
+  `GGML_NATIVE=OFF` (see `scripts/build_windows_whisper_cli.sh`): the Vulkan
+  backend is a runtime-loaded `ggml-vulkan.dll` (one binary for Intel/AMD/NVIDIA),
+  `whisper-cli.exe` never links `vulkan-1.dll`; without it or without a Vulkan
+  device the CPU backend DLL still loads and transcribes.
+- **App-local imports.** `stage_windows_bundle.ps1` refuses a staged PE whose
+  import is neither a Windows system DLL nor in the app folder, and copies
+  every Visual C++ runtime DLL actually imported (`vcruntime140*.dll`,
+  `msvcp140*.dll`) from the VS redistributable folder — a clean machine needs no
+  VC++ Redistributable. `sanitize_bundle_paths.py` rewrites a builder home
+  (`C:\Users\<name>`, UTF-8/UTF-16LE) and — via `--tree` — an explicit build root
+  (`C:\orb\rel-build`, `/c/orb/rel-build`, the FFmpeg `__FILE__` source tree)
+  in PE strings without touching runtime constants; `stage_windows_bundle.ps1`
+  runs it over the staged bundle and asserts no builder home remains.
+  `check_app_bundle.py --platform windows` verifies the AOT `data/app.so`,
+  helpers, DLLs, `data/web/{index.html,main.dart.js}` (the Flutter web editor,
+  staged by `run_windows_lane.ps1` like the Linux/macOS packages) and the
+  absence of builder paths / debug `kernel_blob.bin` / `libjvm` / `libx264` /
+  `libopenh264`. `runner.exe.manifest` sets `longPathAware` (the `\\?\` helper
+  covers `LongPathsEnabled=0`).
+- **Installer stop scope.** `StopRunningApp` in `windows_installer.iss` stops
+  only processes whose executable is inside `{app}\` (WMI `Win32_Process`
+  `ExecutablePath`), never every `ffmpeg.exe`/`or.exe` on the machine.
+- **DirectML EP (Step 3, guarded).** `ort` 2.0.0-rc.13's Windows x64 prebuilt
+  is the `directml` build (links the system `DirectML.dll`; Windows 10 1903+,
+  minimum OS 22H2). `or_os_adapter_winx86::onnx_execution_provider()` answers
+  `DirectMl` only when its probe finds the system `DirectML.dll` (loaded via
+  `LoadLibraryExW` with `LOAD_LIBRARY_SEARCH_SYSTEM32` from
+  `GetSystemDirectoryW`) and DXGI `CreateDXGIFactory1` enumerates a non-software
+  hardware adapter; otherwise it answers `Cpu`. `or_media::matting` and
+  `or_audio::beats` build the session with `[DirectML, CPU]` (CPU always
+  appended, so a session opens even when the EP cannot register) and fall back
+  to CPU when a run fails, rebuilding the session once on CPU. Measured
+  `u2netp` 320×320: CPU 190.5 ms vs DirectML 89.6 ms warm average;
+  `DirectML.dll` 17.7 MB (system, not bundled) and the installer does not
+  grow abnormally. The CPU-fallback test passes on a host with no D3D12 device
+  and on Linux/macOS.
 - **Packaging.** Inno Setup 6 installs per user into
   `{localappdata}\Programs\Opencut Reinforced` with no admin prompt and closes a
   running copy before an in-place update. A portable zip carries the same FFmpeg,

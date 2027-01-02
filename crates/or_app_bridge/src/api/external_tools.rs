@@ -11,7 +11,7 @@ use or_tools::process::{self, CompanionRun};
 use or_tools::{launch, statuses};
 
 /// One catalog entry plus what this machine answered.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct ExternalToolView {
     pub id: String,
     pub name: String,
@@ -54,7 +54,7 @@ pub struct ExternalToolView {
 }
 
 /// What happened when a person asked to open a companion.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct ExternalToolLaunch {
     pub launched: bool,
     pub detail: String,
@@ -162,7 +162,7 @@ pub fn launch_external_tool(id: String) -> Result<ExternalToolLaunch, String> {
 }
 
 /// A companion's background run, as the panel shows it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct CompanionRunView {
     pub id: String,
     pub running: bool,
@@ -260,6 +260,164 @@ pub fn start_companion_job_with_choices(
 /// Stops whatever that tool is running here.
 pub fn stop_companion_job(id: String) -> Result<CompanionRunView, String> {
     process::stop(&id).map(run_view)
+}
+
+/// Runs the catalog's setup (or removal) command for one companion on the
+/// host. Used by the Web Settings page, which cannot spawn a local shell.
+pub fn run_external_tool_setup(id: String, remove: bool) -> Result<serde_json::Value, String> {
+    let platform = Platform::current();
+    let descriptor = tool(&id).ok_or_else(|| format!("unknown external tool: {id}"))?;
+    let install = descriptor
+        .install_command(platform)
+        .map(|command| command.command);
+    let directory = if descriptor.project_scoped {
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(std::path::PathBuf::from)
+            .ok_or_else(|| "the host has no home folder for companion tools".to_owned())?;
+        let directory = home.join(".or").join("companions").join(&id);
+        std::fs::create_dir_all(&directory)
+            .map_err(|error| format!("the companion folder could not be created: {error}"))?;
+        Some(directory)
+    } else {
+        None
+    };
+    let command = if remove {
+        removal_command(install, descriptor.project_scoped, directory.as_deref())?
+    } else {
+        install
+            .ok_or_else(|| format!("{id} has no setup command for this platform"))?
+            .to_owned()
+    };
+    let command = if !remove && descriptor.project_scoped {
+        let Some(directory) = directory.as_deref() else {
+            return Err("the companion folder is unavailable".to_owned());
+        };
+        project_scoped_install(&command, directory)
+    } else {
+        command
+    };
+    if !remove && let Some(refusal) = or_tools::sandbox_setup_refusal(&command) {
+        return Ok(serde_json::json!({
+            "succeeded": false,
+            "command": command,
+            "summary": refusal,
+            "output": refusal,
+        }));
+    }
+    let output = if std::env::consts::OS == "windows" {
+        std::process::Command::new("cmd.exe")
+            .args(["/c", &command])
+            .output()
+    } else {
+        let mut child = std::process::Command::new("sh");
+        child.args(["-lc", &command]);
+        if let Some(directory) = directory.as_deref()
+            && !remove
+        {
+            child.current_dir(directory);
+        }
+        child.output()
+    }
+    .map_err(|error| format!("the setup command could not start: {error}"))?;
+    let mut text = String::new();
+    text.push_str(&String::from_utf8_lossy(&output.stdout));
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    let succeeded = output.status.success();
+    if remove
+        && succeeded
+        && descriptor.project_scoped
+        && let Some(directory) = directory.as_deref()
+    {
+        let _ = std::fs::remove_dir_all(directory);
+    }
+    let tail: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let summary = if succeeded {
+        "Setup finished.".to_owned()
+    } else {
+        let hint = tail.last().copied().unwrap_or("it printed nothing");
+        format!(
+            "Setup failed with exit code {}: {hint}",
+            output.status.code().unwrap_or(-1)
+        )
+    };
+    Ok(serde_json::json!({
+        "succeeded": succeeded,
+        "command": command,
+        "summary": summary,
+        "output": tail.iter().rev().take(200).rev().copied().collect::<Vec<_>>().join("\n"),
+    }))
+}
+
+fn project_scoped_install(command: &str, directory: &std::path::Path) -> String {
+    let trimmed = command.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("npm install ")
+        .or_else(|| lower.strip_prefix("npm i "))
+        .map(|rest| trimmed[trimmed.len() - rest.len()..].to_owned());
+    let Some(rest) = rest else {
+        return trimmed.to_owned();
+    };
+    if rest.trim_start().starts_with("-g") {
+        return trimmed.to_owned();
+    }
+    format!(
+        "npm install --prefix \"{}\" {}",
+        directory.display(),
+        rest.trim()
+    )
+}
+
+fn removal_command(
+    install: Option<&str>,
+    project_scoped: bool,
+    directory: Option<&std::path::Path>,
+) -> Result<String, String> {
+    let command = install
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "this tool has no recorded setup command to undo".to_owned())?;
+    let lower = command.to_ascii_lowercase();
+    let strip_versions = |packages: &str| -> String {
+        packages
+            .split_whitespace()
+            .filter(|token| !token.is_empty())
+            .map(|token| match token.rfind('@') {
+                Some(0) | None => token.to_owned(),
+                Some(at) => token[..at].to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    for prefix in ["npm install -g ", "npm i -g ", "npm add -g "] {
+        if lower.starts_with(prefix) {
+            let packages = command[prefix.len()..].trim();
+            return Ok(format!("npm uninstall -g {}", strip_versions(packages)));
+        }
+    }
+    if project_scoped {
+        let Some(directory) = directory else {
+            return Err("the companion folder is unavailable".to_owned());
+        };
+        for prefix in ["npm install ", "npm i ", "npm add "] {
+            if lower.starts_with(prefix) {
+                let packages = command[prefix.len()..].trim();
+                if packages.starts_with("-g") {
+                    continue;
+                }
+                return Ok(format!(
+                    "npm uninstall --prefix \"{}\" {}",
+                    directory.display(),
+                    strip_versions(packages)
+                ));
+            }
+        }
+    }
+    Err("this tool has no automatic removal command; follow its removal hint".to_owned())
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 # Install, permissions and uninstall
 
-Last reviewed: 2026-11-09
+Last reviewed: 2026-12-30
 
 Scope: how to install a published Opencut Reinforced build on macOS, Windows,
 Debian/Ubuntu and Flatpak, what each package needs from the machine, where it
@@ -66,16 +66,55 @@ The encoder ladder is NVENC, then VAAPI, then x264.
 ## Flatpak (x86_64)
 
 ```sh
-flatpak install --user ./opencut-reinforced-<version>-x86_64.flatpak
+flatpak install --user ./Opencut-Reinforced-<version>-x86_64.flatpak
 flatpak run io.github.huou07.or_app
 ```
 
-The sandbox is deliberately narrow and the app says so in the install output:
-`--socket=wayland` with `--socket=fallback-x11`, `--socket=pulseaudio` (the mixer
-is silent without it), `--share=ipc`, `--device=dri` for the GPU, `--share=network`
-for the assistant provider and a loopback TTS server, and `--filesystem=` on
-`xdg-documents`, `xdg-videos` and `xdg-download`. A file chosen through the file
-chooser outside those folders arrives through the document portal.
+This is the **self-distributed** Flatpak that ships next to the `.deb` (not a
+Flathub listing). It carries the same payload as the `.deb`: FFmpeg, the bundled
+Whisper engine and adapter, the `or` CLI and the staged web editor
+(`data/web`), so Web Remote, captions and export work out of the box.
+
+The manifest grants: `--socket=wayland` with `--socket=fallback-x11`,
+`--socket=pulseaudio` (the mixer is silent without it), `--share=ipc`,
+`--device=dri` for the GPU, `--share=network` for the assistant provider and a
+loopback TTS server, and `--filesystem=home`, `--filesystem=/media`,
+`--filesystem=/run/media`. The home (and removable) filesystem is granted
+because a project is a FOLDER: schema-22 projects keep media over 2 MiB in
+`media/` beside the `.orproj`, imports go to `imports/`, autosave writes
+`.or-recovery` beside the file and Save writes a temporary file in the same
+folder before renaming it — none of which works through the file portal's
+`/run/user/<uid>/doc/<id>/` mount. **Flathub trade-off:** `--filesystem=home`
+(and `/media`, `/run/media`) needs a justification there; this manifest is for
+the self-distributed bundle.
+
+**The Assistant needs the `.deb` build in Flatpak.** The ACP harness is an
+external host program that boots with the user's provider credentials, needs
+the host's Node/runtime toolchain and edits the project through the host's
+local IPC bridge (inside Flatpak `/tmp` is private and the home is
+`~/.var/app/io.github.huou07.or_app`). The app detects the sandbox and shows
+that message instead of starting a harness that could never edit the project —
+the same boundary as ADR 0009 for macOS App Sandbox. Everything else (editing,
+media, preview, 3D scenes, export, captions with a downloaded model, Web
+Remote, local TTS) runs in the Flatpak.
+
+Also in the Flatpak: **espeak-ng 1.51 is bundled** (a source module) so the
+voiceover "Installed voices" channel works without apt. The speech runtime is
+installed in one click from the caption dialog or Settings → Resources (atomic
+staging + verify). VieNeu TTS installs without `git` (the GitHub source archive
+via `curl` + `tar`, with `git` used when present). The matting AI models
+(u2netp, isnet-general) download from the catalog link with size + SHA-256
+verification; the beat model stays Install from file…. **Companion tools
+(Node.js/glTF/Lottie, Blender, Manim, Rive) need host tools the sandbox does not
+carry**: "Set up here" inside the Flatpak stops early and names the missing tool
+(`Node.js`, `pip`, `apt`, …) and points at the host install or the `.deb` build;
+those companions are not bundled and are not silently reachable from the
+sandbox. (No `node` + `puppeteer`/Chromium is shipped inside the Flatpak: nested
+sandboxing Chromium there is fragile.)
+
+Updates: on a Flatpak install, Settings → Resources & updates ranks the
+`.flatpak` asset first and explains the `flatpak install --user <file>` step
+instead of the `.deb` package manager one.
 
 **Runtime status: UNVERIFIED.** The package builds, installs and reports its
 version and permissions, but the sandbox runtime has not been run on a host where
@@ -92,10 +131,36 @@ Projects are ordinary files wherever you save them. Per-user state:
 | What | macOS | Windows | Linux |
 |---|---|---|---|
 | Speech runtime installed from Settings | `~/Library/Application Support/Opencut Reinforced/speech-runtime` | `%LOCALAPPDATA%\Opencut Reinforced\speech-runtime` | `$XDG_DATA_HOME/opencut-reinforced/speech-runtime` (or `~/.local/share/…`) |
+| Optional AI models (matting, beats) | `…/Opencut Reinforced/Models` | `%LOCALAPPDATA%\Opencut Reinforced\Models` | `$XDG_DATA_HOME/opencut-reinforced/Models` |
+| Local TTS engine (VieNeu) — one root for desktop and web | app support `io.github.huou07.or_app/tts/vieneu` | same | `$XDG_DATA_HOME/io.github.huou07.or_app/tts/vieneu` (old `opencut-reinforced/tts/vieneu` is moved here once) |
 | Session IPC runtime directory | owner-only directory under the app data folder | same, protected DACL | same, `0700` directory |
 | Settings, recent projects, workspace | app data folder above | app data folder above | app data folder above |
 
 The IPC socket or named pipe is owner-only and local; it rejects remote clients.
+
+**Speech runtime install is atomic** on both the desktop and the host web
+surface: the engine is unpacked/copied into a staging folder beside
+`speech-runtime`, verified (`whisper-cli` present), then renamed over the old
+tree; a failed install restores the old runtime and leaves no staging folder.
+**VieNeu TTS installs without `git`**: `git clone` is used when available,
+otherwise the GitHub source archive via `curl`/`HttpClient` + `tar --strip-components=1`.
+**AI matting models download in one click** from the catalog `source` URL
+(size + SHA-256 verified, atomic install). **Beat This! small0 has no direct
+download link**: upstream CPJKU publishes only PyTorch Lightning checkpoints
+(`small0.ckpt`), not ONNX, and no public ONNX re-export matches OR's pinned
+SHA-256 (`399dd34f…`, 10,318,025 B), so the catalog honestly reports
+`downloadable: false` — the panel says why, offers **Open source page** and
+**Install from file…** (size + SHA-256 are verified the same way).
+
+**Voiceover system voices**: the Flatpak bundles espeak-ng 1.51; the `.deb`
+declares `Recommends: espeak-ng` so a normal `apt install` pulls it in (the
+local VieNeu engine is the other, key-free voice source).
+
+**`libdartjni.so` is removed from the Linux payload.** The Android-only `jni`
+FFI plugin (a transitive `path_provider_android` dependency) links `libjvm.so`
+(a host JDK) and nothing on Linux loads it; the Linux CMake build excludes it
+and both packaging scripts + `scripts/check_app_bundle.py --platform linux` fail
+if a bundle still carries it or any ELF needing `libjvm.so`.
 
 ## Graphics and encoders
 

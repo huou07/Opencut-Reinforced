@@ -428,6 +428,9 @@ pub struct RenderDevice {
     /// open several projects.
     user_shader_pipelines: Mutex<UserShaderPipelineCache>,
     adapter_info: RenderAdapterInfo,
+    /// Adapter format features said `MULTISAMPLE_X2` for both the colour and
+    /// depth formats the 2x preview uses (see `supports_two_sample_msaa`).
+    two_sample_msaa: bool,
     limits: wgpu::Limits,
 }
 
@@ -637,6 +640,15 @@ impl RenderDevice {
     /// Enumerates the wgpu adapters once for the machine profile. This does
     /// not open a device; the preview device still opens through `shared`.
     pub fn probe_adapter_snapshot() -> or_platform::WgpuAdapterSnapshot {
+        // Enumerate with the Vulkan loader restricted to hardware ICDs when this
+        // host has a real GPU. `vkEnumeratePhysicalDevices` loads every ICD the
+        // loader lists, and the software ones — lavapipe (`lvp_icd.json`) and
+        // `gfxstream_vk_icd.json` — drag in libLLVM (~91 MB) and their threads
+        // just to be reported as a `Cpu` adapter this machine will never pick
+        // (measured 2026-12-28: ~130 MB RSS and 35–50 llvmpipe threads from the
+        // machine-profile probe alone). A host whose only adapter is software
+        // keeps the full list so the fallback plan still sees it.
+        let _hardware_only_vulkan = restrict_vulkan_to_hardware_icds();
         let backends = Self::compiled_backends();
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
             backends,
@@ -737,10 +749,19 @@ impl RenderDevice {
         trace_init = crate::trace::start();
         let adapter_info = adapter.get_info();
         let limits = adapter.limits();
+        // The downlevel limits only guarantee MSAA sample counts 1 and 4 for
+        // Rgba8Unorm; asking for the adapter's own format features lets a 2x
+        // preview (half the MSAA colour/depth targets of 4x) validate on
+        // adapters that support it (Intel UHD 770 reports [1, 2, 4, 8, 16]),
+        // while an adapter that does not support the feature keeps 1/4 (see
+        // `preview_scene3d_samples`). The feature is requested only when the
+        // adapter advertises it, so nothing else changes on other hosts.
+        let features =
+            adapter.features() & wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("or_render"),
-                required_features: wgpu::Features::empty(),
+                required_features: features,
                 required_limits: wgpu::Limits::downlevel_defaults()
                     .using_resolution(limits.clone()),
                 memory_hints: wgpu::MemoryHints::MemoryUsage,
@@ -2017,6 +2038,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         });
 
         crate::trace::record_at("rd_nv12_layer", trace_init.take());
+        let two_sample_msaa = {
+            let colour = adapter.get_texture_format_features(wgpu::TextureFormat::Rgba8Unorm);
+            let depth = adapter.get_texture_format_features(wgpu::TextureFormat::Depth32Float);
+            colour.flags.sample_count_supported(2) && depth.flags.sample_count_supported(2)
+        };
         let adapter_info = RenderAdapterInfo {
             name: adapter_info.name,
             driver: adapter_info.driver,
@@ -2034,6 +2060,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         Ok(Self {
             _instance: instance,
             _adapter: adapter,
+            two_sample_msaa,
             device,
             queue,
             video_bind_group_layout,
@@ -2104,8 +2131,76 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         &self.adapter_info
     }
 
+    /// Whether 2x MSAA for `Rgba8Unorm` and `Depth32Float` is supported on
+    /// this device.
+    ///
+    /// The downlevel defaults guarantee only 1 and 4 samples for `Rgba8Unorm`.
+    /// Enabling `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES` lets an adapter
+    /// report its own per-format sample counts, but the feature alone is not a
+    /// promise: a device can advertise the feature and still refuse sample
+    /// count 2 for the colour/depth formats the 2x preview attaches to
+    /// (lavapipe on a GitHub runner did exactly that — the feature was
+    /// advertised and pipeline validation rejected `sample count 2`).
+    /// So the answer reads the adapter's format features for both formats: 2x
+    /// is claimed only when BOTH report `MULTISAMPLE_X2`.
+    pub fn supports_two_sample_msaa(&self) -> bool {
+        self.two_sample_msaa
+    }
+
     pub const fn limits(&self) -> &wgpu::Limits {
         &self.limits
+    }
+
+    /// Drops the cached buffers and scene textures a closed project left behind.
+    ///
+    /// The process keeps one render device for its whole life, and three of its
+    /// caches are keyed by content or size rather than by project: the compositor
+    /// pool (up to 2 targets, 4 layer targets, 8 sources — each up to 8.3 MB at
+    /// 1080p), the scene mesh/parse caches (up to 128 MB of meshes) and the
+    /// 3D target pool (up to 2 MSAA/render-target sets per size). Closing a
+    /// project used to leave all of them resident, charged to Home and to the
+    /// next project; the next render rebuilds what it needs.
+    ///
+    /// Called once per project close (the bridge), never per frame.
+    pub fn release_cached_pools(&self) {
+        if let Ok(mut pool) = self.compositor_pool.lock() {
+            pool.targets.clear();
+            pool.layer_targets.clear();
+            pool.sources.clear();
+        }
+        if let Ok(mut cache) = self.grade_texture_cache.lock() {
+            cache.curves.clear();
+            cache.luts.clear();
+        }
+        if let Ok(mut cache) = self.user_shader_pipelines.lock() {
+            cache.entries.clear();
+        }
+        self.nv12_scratches.clear();
+        self.yuv10_scratches.clear();
+        self.rgba_readbacks.clear();
+        scene3d::clear_scene_caches();
+        scene3d_import::clear_model_caches();
+    }
+
+    /// Drops the GPU targets a playing preview kept warm (the compositor's
+    /// pooled targets/layer targets/sources and the 3D target sets), leaving
+    /// the content caches (meshes, parsed scenes, grade textures) in place.
+    ///
+    /// Called when playback stops (`PreviewRuntime::pause`): the frame targets
+    /// belong to the frames that were being shown, and a paused or idle window
+    /// should not keep ~130 MB of GEM allocated for frames nobody is drawing
+    /// (measured 2026-12-28: idle 170 MB → after 30 s play + stop 300 MB, left
+    /// at 300 MB until the project closed).
+    pub fn release_frame_pools(&self) {
+        if let Ok(mut pool) = self.compositor_pool.lock() {
+            pool.targets.clear();
+            pool.layer_targets.clear();
+            pool.sources.clear();
+        }
+        self.nv12_scratches.clear();
+        self.yuv10_scratches.clear();
+        self.rgba_readbacks.clear();
+        scene3d::clear_scene_target_pool();
     }
 
     /// Renders one immutable graph input to an owned offscreen target.
@@ -6345,6 +6440,110 @@ impl RenderDevice {
 /// `RenderDevice::new` is asynchronous because wgpu's API is shared with a browser that
 /// has no blocking poll. A desktop verb that wants a device has no event loop to give it
 /// one, so it parks.
+/// Restricts the Vulkan loader to hardware ICD manifests while alive.
+///
+/// The loader reads `VK_DRIVER_FILES` (and the older `VK_ICD_FILENAMES`) at
+/// instance creation. Pointing it at only the manifests that are not software
+/// implementations keeps `vkEnumeratePhysicalDevices` from loading
+/// `libvulkan_lvp` (lavapipe, which drags in libLLVM) and `gfxstream` on hosts
+/// that have a real GPU. The guard restores the previous values on drop.
+///
+/// Returns `None` when there is nothing to do: an explicit value is already set
+/// (the operator pinned one), there are no manifests to scan, or only software
+/// manifests exist (then the loader must keep them so a software fallback can be
+/// chosen).
+struct VulkanIcdRestriction {
+    driver_files: Option<std::ffi::OsString>,
+    icd_filenames: Option<std::ffi::OsString>,
+    set_driver_files: bool,
+    set_icd_filenames: bool,
+}
+
+impl Drop for VulkanIcdRestriction {
+    fn drop(&mut self) {
+        // SAFETY: the environment is restored only on the thread that set it;
+        // the probe is serialized by the process-wide `MACHINE_PROFILE` init.
+        unsafe {
+            if self.set_driver_files {
+                match &self.driver_files {
+                    Some(value) => std::env::set_var("VK_DRIVER_FILES", value),
+                    None => std::env::remove_var("VK_DRIVER_FILES"),
+                }
+            }
+            if self.set_icd_filenames {
+                match &self.icd_filenames {
+                    Some(value) => std::env::set_var("VK_ICD_FILENAMES", value),
+                    None => std::env::remove_var("VK_ICD_FILENAMES"),
+                }
+            }
+        }
+    }
+}
+
+/// Manifest file names (or reader contents) that are software Vulkan
+/// implementations a real GPU should not need enumerated.
+fn icd_manifest_is_software(name: &str, contents: &str) -> bool {
+    let lower_name = name.to_ascii_lowercase();
+    let lower = contents.to_ascii_lowercase();
+    lower_name.contains("lvp")
+        || lower_name.contains("gfxstream")
+        || lower_name.contains("swiftshader")
+        || lower_name.contains("lavapipe")
+        || lower.contains("lvp_icd")
+        || lower.contains("libvulkan_lvp")
+        || lower.contains("libvulkan_gfxstream")
+        || lower.contains("swiftshader")
+}
+
+fn restrict_vulkan_to_hardware_icds() -> Option<VulkanIcdRestriction> {
+    if std::env::var_os("VK_DRIVER_FILES").is_some()
+        || std::env::var_os("VK_ICD_FILENAMES").is_some()
+    {
+        return None;
+    }
+    let mut hardware: Vec<std::path::PathBuf> = Vec::new();
+    let mut software = 0usize;
+    for directory in ["/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d"] {
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if !name.ends_with(".json") {
+                continue;
+            }
+            let contents = std::fs::read_to_string(&path).unwrap_or_default();
+            if icd_manifest_is_software(name, &contents) {
+                software += 1;
+            } else {
+                hardware.push(path);
+            }
+        }
+    }
+    if hardware.is_empty() || software == 0 {
+        return None;
+    }
+    let joined = std::env::join_paths(&hardware).ok()?;
+    let previous_driver_files = std::env::var_os("VK_DRIVER_FILES");
+    let previous_icd_filenames = std::env::var_os("VK_ICD_FILENAMES");
+    // SAFETY: the machine profile is initialized once (`OnceLock`), and this
+    // helper runs before that probe starts; no other code reads these variables
+    // during enumeration.
+    unsafe {
+        std::env::set_var("VK_DRIVER_FILES", &joined);
+        std::env::set_var("VK_ICD_FILENAMES", &joined);
+    }
+    Some(VulkanIcdRestriction {
+        driver_files: previous_driver_files,
+        icd_filenames: previous_icd_filenames,
+        set_driver_files: true,
+        set_icd_filenames: true,
+    })
+}
+
 fn block_on_ready<F: std::future::Future>(future: F) -> F::Output {
     let mut future = std::pin::pin!(future);
     let waker = std::task::Waker::noop();
@@ -6783,6 +6982,13 @@ struct Yuv10ScratchPool {
 }
 
 impl Yuv10ScratchPool {
+    /// Drops the idle 10-bit YUV conversion buffers.
+    pub(crate) fn clear(&self) {
+        if let Ok(mut entries) = self.entries.lock() {
+            entries.clear();
+        }
+    }
+
     fn lease(
         self: &std::sync::Arc<Self>,
         device: &wgpu::Device,
@@ -11913,6 +12119,33 @@ impl Error for RenderError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn software_vulkan_icds_are_recognised_by_manifest_name_or_reader() {
+        // The loader restriction must drop lavapipe and gfxstream manifests so a
+        // real GPU host does not load libLLVM/lvp at machine-profile probe time
+        // (measured 2026-12-28: ~130 MB RSS and 35–50 llvmpipe threads), while a
+        // hardware ICD (Intel iris, NVIDIA, AMD, virtio) stays.
+        assert!(icd_manifest_is_software("lvp_icd.json", "{}"));
+        assert!(icd_manifest_is_software("gfxstream_vk_icd.json", "{}"));
+        assert!(icd_manifest_is_software(
+            "anything.json",
+            r#"{"ICD": {"library_path": "/usr/lib/libvulkan_lvp.so"}}"#
+        ));
+        assert!(icd_manifest_is_software(
+            "anything.json",
+            r#"{"ICD": {"library_path": "libvulkan_gfxstream.so"}}"#
+        ));
+        assert!(!icd_manifest_is_software(
+            "intel_icd.json",
+            r#"{"ICD": {"library_path": "libvulkan_intel.so"}}"#
+        ));
+        assert!(!icd_manifest_is_software("nv_icd.json", "{}"));
+        assert!(!icd_manifest_is_software(
+            "radeon_icd.json",
+            r#"{"ICD": {"library_path": "libvulkan_radeon.so"}}"#
+        ));
+    }
 
     /// A device the whole binary shares, and the lock the application renders under.
     ///

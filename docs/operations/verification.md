@@ -5,6 +5,24 @@ Last reviewed: 2026-12-26
 Purpose: which check answers which question, and how to report honestly. Pick the
 cheapest check that answers the question, then exercise the real path needed.
 
+## Rules
+
+Original rule 3 of this repository (in force since the first commit, restated
+once here so `AGENTS.md` stays a routing page): every substantive implementation
+change updates or adds the relevant automated tests when behaviour is added or
+changed. Before handing work back: run the relevant tests, lint/static checks,
+formatting and build/type checks where configured, and the relevant
+acceptance/integration checks where available; all relevant checks must pass.
+If a check cannot run because of a real environment limitation, do not claim it
+passed — document exactly what was not run, why, and the strongest available
+alternative verification. For documentation-only or local-tooling-only changes
+where an automated product test is not meaningful, report `tests: N/A` with the
+reason; do not invent a fake test.
+
+Checked mechanically by `python3 scripts/check_workflow_rules.py` (the pages own
+the rules and no second copy is kept in `AGENTS.md`) and by the check ladder
+below.
+
 ## Evidence classes
 
 | Class | Means |

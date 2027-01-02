@@ -86,6 +86,7 @@ required_files=(
   docs/operations/verification.md
   docs/operations/local-macos.md
   docs/operations/local-lab.md
+  docs/operations/github-release.md
   docs/operations/ui-harness.md
   docs/operations/git.md
   docs/operations/permissions.md
@@ -137,6 +138,11 @@ required_files=(
   scripts/run_local_lane.sh
   scripts/run_android_lane.sh
   scripts/check_doc_routing.py
+  scripts/check_workflow_rules.py
+  scripts/test_check_workflow_rules.py
+  scripts/check_release_hygiene.py
+  scripts/test_check_release_hygiene.py
+  scripts/test_or_release.py
   scripts/check_os_boundary.py
   scripts/test_check_doc_routing.py
   scripts/test_check_doc_links.py
@@ -217,9 +223,69 @@ done < <(git ls-files -s -- 'scripts/*.sh')
 #     verdict `eol=lf` already forces on every tracked file.
 #   * size and object type: `git cat-file --batch-check` over `:path` specs.
 #   * missing, generated and secret paths: a name loop with no git calls.
+# A schema-22 `.orproj` is a compact JSON header line followed by a binary blob
+# store (`docs/architecture/project-format.md`). `git diff --check` reads the
+# store as text and reports its bytes as trailing whitespace, a false positive:
+# the file IS binary after its first newline by design. Those files are left
+# out of `git diff --check` and their JSON header line is checked instead, under
+# the same rules (trailing whitespace, space-before-tab, CR at end of line).
+# The detection reads the working tree because the gate judges what is about
+# to be committed.
+is_binary_orproj() {  # path -> 0 when the file has a binary store
+  python3 - "$1" <<'PY'
+import sys
+data = open(sys.argv[1], "rb").read()
+if b"\x00" in data:
+    raise SystemExit(0)
+cut = data.find(b"\n")
+if cut == -1:
+    raise SystemExit(1)
+try:
+    data[cut + 1 :].decode("utf-8")
+except UnicodeDecodeError:
+    raise SystemExit(0)
+raise SystemExit(1)
+PY
+}
+
+check_orproj_header_whitespace() {  # path... -> 0 when every header is clean
+  python3 - "$@" <<'PY'
+import re
+import sys
+
+bad = False
+for path in sys.argv[1:]:
+    data = open(path, "rb").read()
+    cut = data.find(b"\n")
+    header = data if cut == -1 else data[:cut]
+    for number, line in enumerate(header.split(b"\n"), 1):
+        body = line[:-1] if line.endswith(b"\r") else line
+        if line.endswith(b"\r"):
+            print(f"{path}:{number}: CR at end of line.")
+            bad = True
+        if body.rstrip(b" \t") != body:
+            print(f"{path}:{number}: trailing whitespace.")
+            bad = True
+        if re.search(rb" \t", body):
+            print(f"{path}:{number}: space before tab in indent.")
+            bad = True
+raise SystemExit(1 if bad else 0)
+PY
+}
+
+binary_orproj_paths=()
+diff_excludes=()
+while IFS= read -r -d '' orproj_path; do
+  [[ -f "$orproj_path" ]] || continue
+  if is_binary_orproj "$orproj_path"; then
+    binary_orproj_paths+=("$orproj_path")
+    diff_excludes+=(":(exclude)$orproj_path")
+  fi
+done < <(git ls-files -z -- ':(icase)*.orproj')
+
 empty_tree="$(git hash-object -t tree /dev/null)"
 
-index_whitespace="$(git diff --cached --check --no-color "$empty_tree" 2>&1)" || {
+index_whitespace="$(git diff --cached --check --no-color "$empty_tree" -- . "${diff_excludes[@]}" 2>&1)" || {
   status=$?
   if [[ -n "$index_whitespace" ]]; then
     printf 'Whitespace issue in index content:\n%s\n' "$index_whitespace" >&2
@@ -229,7 +295,7 @@ index_whitespace="$(git diff --cached --check --no-color "$empty_tree" 2>&1)" ||
   fi
 }
 
-worktree_whitespace="$(git diff --check --no-color 2>&1)" || {
+worktree_whitespace="$(git diff --check --no-color -- . "${diff_excludes[@]}" 2>&1)" || {
   status=$?
   if [[ -n "$worktree_whitespace" ]]; then
     printf 'Whitespace issue in working-tree content:\n%s\n' "$worktree_whitespace" >&2
@@ -238,6 +304,13 @@ worktree_whitespace="$(git diff --check --no-color 2>&1)" || {
     fail "could not check working-tree whitespace (git diff exit $status)"
   fi
 }
+
+if (( ${#binary_orproj_paths[@]} > 0 )); then
+  if ! header_whitespace="$(check_orproj_header_whitespace "${binary_orproj_paths[@]}" 2>&1)"; then
+    printf 'Whitespace issue in .orproj JSON header:\n%s\n' "$header_whitespace" >&2
+    failed=1
+  fi
+fi
 
 # A tracked path whose working-tree file is gone would otherwise be invisible to
 # `git diff --check` (it reports deletions, not missing files).
@@ -326,6 +399,22 @@ fi
 if ! python3 scripts/check_doc_routing.py; then
   failed=1
 fi
+
+# The rules that used to be prose in AGENTS.md and docs/ (the three original
+# rules, the version sync, the OS-boundary allowlist cap, one build command per
+# target, `or test` adapter coverage, zero-build GitHub Release lane) are
+# mechanical now. A rule that cannot fail is a rule that drifts.
+if ! python3 scripts/check_workflow_rules.py; then
+  failed=1
+fi
+run_test "the workflow-rule validator regression checks failed" python3 scripts/test_check_workflow_rules.py
+
+# The anti-leak gate and the one-command release script are the last checks
+# before something becomes public. Their fail-closed behaviour is checked
+# hermetically: a token in a commit, a taken tag and a dirty tree each block.
+run_test "the release hygiene gate checks failed" python3 scripts/test_check_release_hygiene.py
+run_test "the one-command release script checks failed" python3 scripts/test_or_release.py
+run_test "the fleet runner checks failed" python3 scripts/test_or_fleet.py
 
 # The routing validator is the only gate that sees an orphaned document, so its
 # reject-a-broken-tree behaviour needs its own regression guard.
@@ -494,10 +583,23 @@ run_test "the UI harness contract checks failed" python3 scripts/test_or_ui.py
 # screen; this guard is checked hermetically on fake bundles.
 run_test "the packaged app-bundle entrypoint checks failed" python3 scripts/test_check_app_bundle.py
 
+# A packaged bundle must not carry the builder's home path or an ELF RUNPATH
+# that leaves the install layout: the 2026-12-30 clean-machine audit found an
+# `.deb` with `/home/<builder>` in eleven files and three ELFs resolving from
+# the build tree or a dev JDK. The sanitiser and its normaliser are checked
+# hermetically here, on fake files and one compiled ELF.
+run_test "the bundle path sanitiser checks failed" python3 scripts/test_sanitize_bundle_paths.py
+
 # The aggregate release gate is the only check meant to block a merge, so its
 # logic must reject `skipped`/`neutral`/`cancelled` as well as `failure`. If this
 # logic rots, the gate silently becomes a rubber stamp.
 run_test "the aggregate release-gate logic checks failed" python3 scripts/test_release_gate.py
+
+# `or-garbage-clean` deletes files by an allowlist, so the allowlist itself is
+# the thing under test: verified OR checkouts only, build paths only, source /
+# .git / project / backup paths never, --dry-run removes nothing, and a live
+# IPC socket or assistant pointer is kept.
+run_test "the garbage-cleaner safety checks failed" python3 scripts/test_or_garbage_clean.py
 
 # The two satellite catalogues ship code and prose, and each has its own test
 # suite. Until 2026-12-08 nothing in this gate ran them, so the checked-in agent

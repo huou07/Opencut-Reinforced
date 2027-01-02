@@ -14,6 +14,18 @@ abstract interface class ProjectSessionHandle {}
 /// Scopes cost a full-frame pass and worker threads per rendered frame, so the
 /// viewer turns them on only while the Scopes tool is open. The browser route
 /// does not carry scopes and its gateway does not implement this interface.
+/// A host that can download and install a speech model itself.
+///
+/// The desktop reads the model bytes over its own `HttpClient` into the host
+/// path. A browser cannot write that path, so it asks the host to run the same
+/// begin/verify/finish download and waits for the installed model.
+abstract interface class TranscriptionModelHostDownloadGateway {
+  Future<ProjectTranscriptionModel> downloadTranscriptionModelOnHost(
+    ProjectSessionHandle session,
+    String modelId,
+  );
+}
+
 abstract interface class ProjectPreviewScopesGateway {
   Future<ProjectPreviewState> previewSetScopes(
     ProjectSessionHandle session, {
@@ -1691,6 +1703,16 @@ class ProjectCaptionCue {
 
 enum ProjectCaptionFileFormat { srt, webVtt }
 
+/// Formats a measured export throughput as a short `42.5 fps` label.
+///
+/// Returns null when there is no positive, finite rate: a freshly prepared or
+/// queued export has not processed a frame yet, and a `0.0 fps` badge would
+/// claim the encoder is stuck rather than simply not started.
+String? formatExportFps(double? fps) {
+  if (fps == null || !fps.isFinite || fps <= 0) return null;
+  return '${fps.toStringAsFixed(1)} fps';
+}
+
 class ProjectExportJob {
   const ProjectExportJob({
     required this.succeeded,
@@ -1700,6 +1722,7 @@ class ProjectExportJob {
     required this.state,
     this.progressCompleted,
     this.progressTotal,
+    this.progressFps,
     this.detail,
     this.failureMessage,
   });
@@ -1711,6 +1734,12 @@ class ProjectExportJob {
   final String state;
   final BigInt? progressCompleted;
   final BigInt? progressTotal;
+
+  /// Measured export throughput in frames per second over a short window.
+  ///
+  /// Null while preparing, or before the engine has reported two progress
+  /// ticks far enough apart to measure a rate.
+  final double? progressFps;
 
   /// One job-specific fact from the engine, such as the encoder this export
   /// opened and why it fell back. Null until the job reaches that point.
@@ -1754,6 +1783,7 @@ class ProjectExportQueueItem {
     this.audioBitDepth = '',
     this.audioChannels = 0,
     this.proresProfile = '',
+    this.fpsNow,
   });
 
   final String jobId;
@@ -1787,6 +1817,11 @@ class ProjectExportQueueItem {
   final String audioBitDepth;
   final int audioChannels;
   final String proresProfile;
+
+  /// Measured export throughput in frames per second over a short window.
+  ///
+  /// Null while waiting or before the engine has reported two progress ticks.
+  final double? fpsNow;
 
   /// One short line describing the job's snapshot (FPS, resolution, quality, audio).
   String get settingsSummary {
@@ -1835,8 +1870,11 @@ class ProjectExportQueueItem {
   }
 
   String get progressLabel {
-    if (totalFrames <= BigInt.zero) return '$currentFrame/...';
-    return '$currentFrame/$totalFrames';
+    final base = totalFrames <= BigInt.zero
+        ? '$currentFrame/...'
+        : '$currentFrame/$totalFrames';
+    final speed = formatExportFps(fpsNow);
+    return speed == null ? base : '$base · $speed';
   }
 
   String get outputName {
@@ -4948,6 +4986,8 @@ abstract interface class DetachedWebSurfaceGateway {
     required String host,
     required int port,
   });
+  Future<ProjectWebSurfaceState> stopDetachedWebSurface();
+  Future<ProjectWebSurfaceState> webSurfaceStateDetached();
 }
 
 /// A surface that can write the open project to another file without closing it.

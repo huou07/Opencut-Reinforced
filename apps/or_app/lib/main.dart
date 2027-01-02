@@ -7,7 +7,7 @@ import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/semantics.dart' show SemanticsBinding;
 import 'package:flutter/material.dart';
-import 'package:or_app_bridge/or_app_bridge.dart' show RustLib;
+import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 
 import 'core_gateway.dart';
 import 'dev/pacing_recorder.dart';
@@ -17,6 +17,7 @@ import 'project/project_gateway.dart';
 import 'project/recent_projects.dart';
 import 'project/recent_projects_factory.dart';
 import 'project/project_gateway_factory.dart';
+import 'updates/resource_center.dart';
 import 'core_gateway_factory.dart';
 import 'production/delivery_memory.dart';
 import 'production/editor_settings.dart';
@@ -24,6 +25,7 @@ import 'production/editor_settings_factory.dart';
 import 'project/export_capability.dart';
 import 'screens/workspace_panel.dart';
 import 'library/catalogue_bytes.dart';
+import 'assistant/agent_workspace.dart';
 import 'assistant/assistant_controller.dart';
 import 'shell/app_shell.dart';
 import 'shell/session_restore.dart';
@@ -50,9 +52,15 @@ void _recordAppError(String kind, Object error, StackTrace stack) {
   } catch (_) {}
 }
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   if (kIsWeb) {
     await _startApp();
+    return;
+  }
+  if (args.contains('--headless-web')) {
+    await runZonedGuarded(_startHeadlessWeb, (error, stack) {
+      _recordAppError('Headless', error, stack);
+    });
     return;
   }
   await runZonedGuarded(_startApp, (error, stack) {
@@ -60,8 +68,73 @@ Future<void> main() async {
   });
 }
 
+/// Runs the Desktop-owned Web Remote without opening the editor UI.
+///
+/// The same `or_app` binary, Rust core, storage and assistant service as the
+/// desktop window; it only starts the embedded surface and stays alive so the
+/// host's relay can point a phone at it.
+Future<void> _startHeadlessWeb() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await rust.RustLib.init(externalLibrary: bundledMacosRustLibrary());
+  } catch (error, stack) {
+    debugPrint('Opencut Reinforced could not start its Rust bridge: $error');
+    debugPrint('$stack');
+    stderr.writeln('or_app --headless-web: Rust bridge failed: $error');
+    exit(1);
+  }
+  // One-time macOS data-root migration: the app process owns it (never a
+  // read-only CLI verb); skipped when OR_DATA_ROOT names an isolated folder.
+  try {
+    rust.runStartupMigration();
+  } catch (error) {
+    debugPrint('Startup migration failed: $error');
+  }
+  // The headless host runs no Dart AssistantController, so install the agent
+  // workspace here: the Assistant connects to the Rust service directly and
+  // needs AGENTS.md / tools/or / project.json under the application-support
+  // folder (not $HOME) before the harness starts.
+  try {
+    await installAgentWorkspaceInAppSupport();
+  } catch (error) {
+    debugPrint('Could not install the agent workspace: $error');
+  }
+  final envHost = Platform.environment['OR_WEB_BIND']?.trim() ?? '';
+  final host = envHost.isEmpty ? '127.0.0.1' : envHost;
+  final port =
+      int.tryParse(Platform.environment['OR_WEB_PORT']?.trim() ?? '') ?? 8737;
+  try {
+    final state = await rust.startWebSurfaceDetached(host: host, port: port);
+    stdout.writeln(
+      'OR headless web listening on ${state.address ?? '$host:${state.port}'}',
+    );
+  } catch (error) {
+    stderr.writeln(
+      'or_app --headless-web: could not listen on $host:$port: $error',
+    );
+    exit(1);
+  }
+  await Completer<void>().future;
+}
+
 Future<void> _startApp() async {
   WidgetsFlutterBinding.ensureInitialized();
+  ErrorWidget.builder = (details) {
+    return Material(
+      color: const Color(0xFF161616),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Text(
+          'This panel could not be displayed.\n${details.exceptionAsString()}',
+          style: const TextStyle(
+            color: Color(0xFFF5F5F5),
+            fontSize: 12,
+            height: 1.4,
+          ),
+        ),
+      ),
+    );
+  };
   if (kIsWeb) startWebKeyboardInsetService();
   if (!kIsWeb) {
     final previous = FlutterError.onError;
@@ -92,7 +165,14 @@ Future<void> _startApp() async {
     // A browser has no core of its own; it drives the host's (see
     // docs/architecture/remote-web-shares-the-window.md).
     if (!kIsWeb) {
-      await RustLib.init(externalLibrary: bundledMacosRustLibrary());
+      await rust.RustLib.init(externalLibrary: bundledMacosRustLibrary());
+      // One-time macOS data-root migration: only the application startup runs
+      // it, never the `or` CLI. Skipped when OR_DATA_ROOT is set.
+      try {
+        rust.runStartupMigration();
+      } catch (error) {
+        debugPrint('Startup migration failed: $error');
+      }
     }
   } catch (error, stack) {
     // `debugPrint`, not `stderr`: a browser has no stdio stream, and writing to one
@@ -183,7 +263,12 @@ class OrApp extends StatelessWidget {
     this.workspaceReader,
     this.catalogueLookup = catalogueEntryForFile,
     this.assistantController,
+    this.resourceCenterService = const ResourceCenterService(),
   });
+
+  /// Installs the speech runtime from the caption dialog when missing; see
+  /// [AppShell.resourceCenterService]. Injectable for widget lanes.
+  final ResourceCenterService resourceCenterService;
 
   /// The assistant the editor rail offers, when the caller owns one.
   ///
@@ -260,6 +345,7 @@ class OrApp extends StatelessWidget {
             : Platform.environment['OR_OPEN_PROJECT'],
         catalogueLookup: catalogueLookup,
         assistantController: assistantController,
+        resourceCenterService: resourceCenterService,
       ),
     );
   }

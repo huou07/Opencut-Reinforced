@@ -30,6 +30,15 @@ pub(crate) fn advance_generation(generation: u64) -> bool {
     adapter().advance_generation(generation)
 }
 
+/// Drops the retained latest frame when a project closes.
+///
+/// The adapter is process-global and keeps the last frame (a full-size RGBA
+/// buffer) until something publishes over it; a closed project's last picture
+/// is not one the next project should hold.
+pub(crate) fn clear_latest_frame() {
+    adapter().clear_latest();
+}
+
 /// The newest published frame, or `None` when the runtime has released none yet.
 ///
 /// The lease counts against the adapter's in-flight budget until it is dropped, so

@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 
 import '../support/assistant_draft.dart';
+import '../support/composer_text_controller.dart';
 import '../support/host_platform.dart';
 import '../support/or_scroll_behavior.dart';
 import '../support/web_keyboard_inset.dart';
@@ -40,7 +41,7 @@ class AssistantPanel extends StatefulWidget {
 }
 
 class _AssistantPanelState extends State<AssistantPanel> {
-  final _input = TextEditingController();
+  final _input = ComposerTextEditingController();
   final _scroll = ScrollController();
   final _focus = FocusNode();
   final _draftStore = assistantDraftStore();
@@ -279,7 +280,11 @@ class _AssistantPanelState extends State<AssistantPanel> {
   void _restoreDraftForActiveSession() {
     final sessionId = controller.activeSessionId;
     if (sessionId.isEmpty || _draftSessionId == sessionId) return;
+    final switched = _draftSessionId.isNotEmpty;
     _draftSessionId = sessionId;
+    // A different session is not an echo of the one just submitted. The very
+    // first id (empty -> session) is just a late connection, not a switch.
+    if (switched) _input.endEchoGuard();
     final saved = _draftStore.read(sessionId);
     if (saved != null && saved.isNotEmpty && _input.text.isEmpty) {
       _input.text = saved;
@@ -341,8 +346,64 @@ class _AssistantPanelState extends State<AssistantPanel> {
   Future<void> _send() async {
     final text = _input.text;
     if (text.trim().isEmpty || !controller.canSend) return;
-    _input.clear();
-    await controller.send(text);
+    // Clear immediately with an explicit empty TextEditingValue (no composing
+    // range): `clear()` keeps the platform editing state on some
+    // Android/Flutter Web IMEs, and the word reappears on the next frame.
+    // `clearSubmitted` additionally arms a short echo guard so the IME or the
+    // DOM cannot write the sent sentence back into the empty field.
+    _draftWriteTimer?.cancel();
+    _draftWriteTimer = null;
+    _pendingDraftSessionId = null;
+    _input.clearSubmitted(text);
+    if (_inputHasText.value) _inputHasText.value = false;
+    final sessionId = controller.activeSessionId;
+    if (sessionId.isNotEmpty) _writeDraft(sessionId, '');
+    _dismissKeyboardAfterSend();
+    final sent = await controller.send(text);
+    if (!sent) {
+      // Nothing left the device: put the text back so nothing is lost.
+      if (mounted && _input.text.trim().isEmpty) {
+        _input.restoreRefused(text);
+      }
+      return;
+    }
+  }
+
+  /// On the web, closes the soft keyboard and reconciles the keyboard
+  /// geometry after a prompt was sent.
+  ///
+  /// The keyboard would otherwise stay up (Enter/Done on the soft keyboard
+  /// inserts into the multi-line field rather than leaving it) and, worse, on
+  /// Android Chrome the layout can remain lifted after the keyboard closes:
+  /// clearing the field mid-composition races the browser, the keyboard
+  /// disappears without the engine's cached `viewInsets` / page offset being
+  /// recomputed. Unfocusing closes the IME connection deterministically, and
+  /// the page script's reconciliation re-measures the viewport right away and
+  /// again once the keyboard has finished hiding.
+  void _dismissKeyboardAfterSend() {
+    if (!kIsWeb) return;
+    if (_focus.hasFocus) _focus.unfocus();
+    reconcileWebKeyboardGeometry();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      reconcileWebKeyboardGeometry();
+    });
+    // The keyboard hide animation settles later; reconcile once more.
+    Future<void>.delayed(const Duration(milliseconds: 320), () {
+      if (!mounted) return;
+      reconcileWebKeyboardGeometry();
+    });
+  }
+
+  Future<void> _retryEntry(AssistantEntry entry) async {
+    if (entry.retryText.isEmpty || !controller.canSend) return;
+    _input.value = TextEditingValue(
+      text: entry.retryText,
+      selection: TextSelection.collapsed(offset: entry.retryText.length),
+      composing: TextRange.empty,
+    );
+    _inputHasText.value = true;
+    await _send();
   }
 
   Future<void> _pickModel() async {
@@ -791,6 +852,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
     entry.detail,
     entry.images.length,
     entry.expanded,
+    entry.retryText,
   );
 
   Widget _buildTranscriptEntry(BuildContext context, int index) {
@@ -804,7 +866,10 @@ class _AssistantPanelState extends State<AssistantPanel> {
     if (cached != null && cached.fingerprint == fingerprint) {
       return cached.widget;
     }
-    final widget = _EntryView(entry: entry);
+    final widget = _EntryView(
+      entry: entry,
+      onRetry: entry.retryText.isEmpty ? null : () => _retryEntry(entry),
+    );
     _entryWidgetCache[entry.id] = (fingerprint: fingerprint, widget: widget);
     if (_entryWidgetCache.length > entries.length + 128) {
       final live = {for (final item in entries) item.id};
@@ -1146,35 +1211,43 @@ class _AssistantPanelState extends State<AssistantPanel> {
         ),
       ),
     );
-    final send = controller.busy
-        ? _IconButton(
-            keyName: 'assistant-stop',
-            icon: Icons.stop_circle_outlined,
-            tooltip: 'Stop',
-            onPressed: controller.cancel,
-          )
-        : ValueListenableBuilder<bool>(
-            valueListenable: _inputHasText,
-            builder: (context, hasText, _) => _SendButton(
-              enabled: controller.canSend && hasText,
-              onPressed: _send,
-              disabledTooltip: !controller.settingsReady
-                  ? 'Loading assistant settings…'
-                  : controller.state == AssistantConnectionState.connecting
-                  ? 'Connecting to the assistant…'
-                  : controller.state == AssistantConnectionState.error
-                  ? 'The assistant is unavailable. Retry or check settings.'
-                  : controller.state == AssistantConnectionState.stopped
-                  ? 'The assistant stopped. Reconnect to send.'
-                  : offline
-                  ? 'This session is offline. Reconnect to send.'
-                  : !hasText
-                  ? 'Type a message first.'
-                  : controller.canSend
-                  ? 'Send'
-                  : 'Sending is unavailable right now.',
-            ),
-          );
+    String disabledReason(bool hasText) => !controller.settingsReady
+        ? 'Loading assistant settings…'
+        : controller.state == AssistantConnectionState.connecting
+        ? 'Connecting to the assistant…'
+        : controller.state == AssistantConnectionState.error
+        ? 'The assistant is unavailable. Retry or check settings.'
+        : controller.state == AssistantConnectionState.stopped
+        ? 'The assistant stopped. Reconnect to send.'
+        : offline
+        ? 'This session is offline. Reconnect to send.'
+        : !hasText
+        ? 'Type a message first.'
+        : 'Sending is unavailable right now.';
+    final send = ValueListenableBuilder<bool>(
+      valueListenable: _inputHasText,
+      builder: (context, hasText, _) {
+        final sendButton = _SendButton(
+          enabled: controller.canSend && hasText,
+          onPressed: _send,
+          disabledTooltip: disabledReason(hasText),
+        );
+        if (!controller.busy) return sendButton;
+        final stopButton = _IconButton(
+          keyName: 'assistant-stop',
+          icon: Icons.stop_circle_outlined,
+          tooltip: 'Stop',
+          onPressed: controller.cancel,
+        );
+        if (!hasText) return stopButton;
+        // Running with text shows both Send/Steer and Stop so a follow-up can
+        // steer the current run without pressing Stop first.
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [sendButton, const SizedBox(width: 4), stopButton],
+        );
+      },
+    );
     return Container(
       decoration: const BoxDecoration(
         border: Border(top: BorderSide(color: OrColors.border)),
@@ -2214,9 +2287,10 @@ class _PermissionCard extends StatelessWidget {
 }
 
 class _EntryView extends StatelessWidget {
-  const _EntryView({required this.entry});
+  const _EntryView({required this.entry, this.onRetry});
 
   final AssistantEntry entry;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -2248,8 +2322,8 @@ class _EntryView extends StatelessWidget {
             border: Border.all(color: OrColors.border),
             borderRadius: BorderRadius.circular(OrRadii.control),
           ),
-          child: SelectableText(
-            entry.text,
+          child: _CopyableText(
+            text: entry.text,
             style: const TextStyle(
               color: OrColors.text,
               fontSize: OrType.metadataSize,
@@ -2276,13 +2350,27 @@ class _EntryView extends StatelessWidget {
         border: Border.all(color: OrColors.danger.withValues(alpha: 0.6)),
         borderRadius: BorderRadius.circular(OrRadii.control),
       ),
-      child: SelectableText(
-        entry.text,
-        style: const TextStyle(
-          color: OrColors.danger,
-          fontSize: OrType.tinySize,
-          height: 1.4,
-        ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _CopyableText(
+            text: entry.text,
+            style: const TextStyle(
+              color: OrColors.danger,
+              fontSize: OrType.tinySize,
+              height: 1.4,
+            ),
+          ),
+          if (onRetry != null) ...[
+            const SizedBox(height: OrSpacing.x1),
+            TextButton.icon(
+              key: ValueKey('assistant-entry-retry-${entry.id}'),
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh, size: 14),
+              label: const Text('Retry'),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -2325,8 +2413,8 @@ class _AssistantText extends StatelessWidget {
               ),
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
-                child: SelectableText(
-                  part.text,
+                child: _CopyableText(
+                  text: part.text,
                   style: const TextStyle(
                     color: OrColors.textSecondary,
                     fontSize: OrType.tinySize,
@@ -2339,10 +2427,10 @@ class _AssistantText extends StatelessWidget {
           else if (part.text.trim().isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: OrSpacing.x2),
-              child: SelectableText(
+              child: _CopyableText(
                 // Preserve the message's exact whitespace: trimming each fenced
                 // part rewrote intentional indentation and paragraph breaks.
-                _stripSingleEdgeNewline(part.text),
+                text: _stripSingleEdgeNewline(part.text),
                 style: const TextStyle(
                   color: OrColors.text,
                   fontSize: OrType.metadataSize,
@@ -2350,6 +2438,56 @@ class _AssistantText extends StatelessWidget {
                 ),
               ),
             ),
+      ],
+    );
+  }
+}
+
+/// Transcript copy without a selection gesture recognizer.
+///
+/// A [SelectableText] installs drag/long-press recognizers that compete with
+/// the transcript's single vertical [Scrollable] on touch. On mobile web a
+/// slightly slow or diagonal one-finger swipe could be claimed by text
+/// selection instead of scrolling (a second finger opened another arena and
+/// scrolled smoothly, which is why two fingers felt better). Plain [Text] plus
+/// a tap-only Copy action leaves the transcript as the only drag owner.
+class _CopyableText extends StatelessWidget {
+  const _CopyableText({required this.text, required this.style});
+
+  final String text;
+  final TextStyle style;
+
+  Future<void> _copy(BuildContext context) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!context.mounted) return;
+    OrSnackBar.show(context, 'Copied');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(text, style: style),
+        Align(
+          alignment: Alignment.centerRight,
+          child: Tooltip(
+            message: 'Copy text',
+            child: InkWell(
+              onTap: () => unawaited(_copy(context)),
+              borderRadius: BorderRadius.circular(OrRadii.small),
+              child: const Padding(
+                padding: EdgeInsets.all(3),
+                child: Icon(
+                  Icons.copy_rounded,
+                  size: 12,
+                  color: OrColors.textMuted,
+                ),
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -2447,8 +2585,8 @@ class _ThoughtEntryState extends State<_ThoughtEntry> {
           if (_expanded)
             Padding(
               padding: const EdgeInsets.only(top: OrSpacing.x1),
-              child: SelectableText(
-                widget.entry.text,
+              child: _CopyableText(
+                text: widget.entry.text,
                 style: const TextStyle(
                   color: OrColors.textMuted,
                   fontSize: OrType.tinySize,
@@ -2652,8 +2790,8 @@ class _ToolEntryState extends State<_ToolEntry> {
                 color: OrColors.backgroundRaised,
                 border: Border(top: BorderSide(color: OrColors.border)),
               ),
-              child: SelectableText(
-                entry.detail,
+              child: _CopyableText(
+                text: entry.detail,
                 style: const TextStyle(
                   color: OrColors.textSecondary,
                   fontSize: OrType.tinySize,
@@ -2797,121 +2935,125 @@ class _AssistantSessionsSheetState extends State<_AssistantSessionsSheet> {
     final sessions = controller.sessions;
     final media = MediaQuery.of(context);
     final maxHeight = media.size.height * (widget.compact ? 0.78 : 0.66);
-    return ConstrainedBox(
-      key: const ValueKey('assistant-sessions-sheet'),
-      constraints: BoxConstraints(maxHeight: maxHeight, maxWidth: 560),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          // Web resizes the layout viewport itself, so only native needs the
-          // keyboard inset here too.
-          padding: EdgeInsets.only(
-            bottom: kIsWeb ? 0 : media.viewInsets.bottom,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: Container(
-                  margin: const EdgeInsets.only(top: 8),
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: OrColors.border,
-                    borderRadius: BorderRadius.circular(2),
+    return ValueListenableBuilder<double>(
+      valueListenable: webKeyboardOverlayInset,
+      builder: (context, webOverlayInset, _) => ConstrainedBox(
+        key: const ValueKey('assistant-sessions-sheet'),
+        constraints: BoxConstraints(maxHeight: maxHeight, maxWidth: 560),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: EdgeInsets.only(
+              bottom: effectiveKeyboardBottomInset(
+                viewInsetsBottom: media.viewInsets.bottom,
+                webOverlayInset: webOverlayInset,
+              ),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    margin: const EdgeInsets.only(top: 8),
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: OrColors.border,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
                   ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  OrSpacing.x3,
-                  OrSpacing.x2,
-                  OrSpacing.x2,
-                  OrSpacing.x1,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    OrSpacing.x3,
+                    OrSpacing.x2,
+                    OrSpacing.x2,
+                    OrSpacing.x1,
+                  ),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Assistant sessions',
+                          style: TextStyle(
+                            color: OrColors.text,
+                            fontSize: OrType.metadataSize,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        key: const ValueKey('assistant-session-new'),
+                        tooltip: 'New session',
+                        icon: const Icon(Icons.add_comment_outlined, size: 18),
+                        constraints: const BoxConstraints(
+                          minWidth: 40,
+                          minHeight: 40,
+                        ),
+                        onPressed:
+                            controller.state ==
+                                AssistantConnectionState.connecting
+                            ? null
+                            : () => unawaited(_newSession()),
+                      ),
+                      IconButton(
+                        key: const ValueKey('assistant-session-close'),
+                        tooltip: 'Close',
+                        icon: const Icon(Icons.close, size: 18),
+                        constraints: const BoxConstraints(
+                          minWidth: 40,
+                          minHeight: 40,
+                        ),
+                        onPressed: () => Navigator.of(context).pop(),
+                      ),
+                    ],
+                  ),
                 ),
-                child: Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        'Assistant sessions',
-                        style: TextStyle(
-                          color: OrColors.text,
-                          fontSize: OrType.metadataSize,
-                          fontWeight: FontWeight.w600,
+                const Divider(height: 1),
+                Flexible(
+                  child: sessions.isEmpty
+                      ? Padding(
+                          key: const ValueKey('assistant-sessions-empty'),
+                          padding: const EdgeInsets.all(OrSpacing.x4),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text(
+                                'No assistant session is open.',
+                                style: TextStyle(
+                                  color: OrColors.textSecondary,
+                                  fontSize: OrType.metadataSize,
+                                ),
+                              ),
+                              const SizedBox(height: OrSpacing.x2),
+                              FilledButton.tonal(
+                                key: const ValueKey(
+                                  'assistant-sessions-empty-new',
+                                ),
+                                onPressed: () => unawaited(_newSession()),
+                                child: const Text('Start a session'),
+                              ),
+                            ],
+                          ),
+                        )
+                      : ListView.separated(
+                          key: const ValueKey('assistant-sessions-list'),
+                          shrinkWrap: true,
+                          padding: const EdgeInsets.symmetric(
+                            vertical: OrSpacing.x1,
+                          ),
+                          itemCount: sessions.length,
+                          separatorBuilder: (_, _) =>
+                              const Divider(height: 1, indent: OrSpacing.x3),
+                          itemBuilder: (context, index) {
+                            final session = sessions[index];
+                            return _sessionRow(context, session);
+                          },
                         ),
-                      ),
-                    ),
-                    IconButton(
-                      key: const ValueKey('assistant-session-new'),
-                      tooltip: 'New session',
-                      icon: const Icon(Icons.add_comment_outlined, size: 18),
-                      constraints: const BoxConstraints(
-                        minWidth: 40,
-                        minHeight: 40,
-                      ),
-                      onPressed:
-                          controller.state ==
-                              AssistantConnectionState.connecting
-                          ? null
-                          : () => unawaited(_newSession()),
-                    ),
-                    IconButton(
-                      key: const ValueKey('assistant-session-close'),
-                      tooltip: 'Close',
-                      icon: const Icon(Icons.close, size: 18),
-                      constraints: const BoxConstraints(
-                        minWidth: 40,
-                        minHeight: 40,
-                      ),
-                      onPressed: () => Navigator.of(context).pop(),
-                    ),
-                  ],
                 ),
-              ),
-              const Divider(height: 1),
-              Flexible(
-                child: sessions.isEmpty
-                    ? Padding(
-                        key: const ValueKey('assistant-sessions-empty'),
-                        padding: const EdgeInsets.all(OrSpacing.x4),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Text(
-                              'No assistant session is open.',
-                              style: TextStyle(
-                                color: OrColors.textSecondary,
-                                fontSize: OrType.metadataSize,
-                              ),
-                            ),
-                            const SizedBox(height: OrSpacing.x2),
-                            FilledButton.tonal(
-                              key: const ValueKey(
-                                'assistant-sessions-empty-new',
-                              ),
-                              onPressed: () => unawaited(_newSession()),
-                              child: const Text('Start a session'),
-                            ),
-                          ],
-                        ),
-                      )
-                    : ListView.separated(
-                        key: const ValueKey('assistant-sessions-list'),
-                        shrinkWrap: true,
-                        padding: const EdgeInsets.symmetric(
-                          vertical: OrSpacing.x1,
-                        ),
-                        itemCount: sessions.length,
-                        separatorBuilder: (_, _) =>
-                            const Divider(height: 1, indent: OrSpacing.x3),
-                        itemBuilder: (context, index) {
-                          final session = sessions[index];
-                          return _sessionRow(context, session);
-                        },
-                      ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

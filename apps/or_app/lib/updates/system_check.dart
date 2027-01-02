@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import '../support/host_platform.dart';
+import '../support/host_process.dart';
 
 /// What this machine is, measured once, in the words the UI shows.
 ///
@@ -64,10 +65,9 @@ typedef CommandRunner = Future<String?> Function(
 
 Future<String?> _run(String executable, List<String> arguments) async {
   try {
-    final result = await Process.run(executable, arguments);
-    if (result.exitCode != 0) return null;
-    final out = result.stdout;
-    return out is String ? out : null;
+    final result = await runHostProcess(executable, arguments);
+    if (result == null || result.exitCode != 0) return null;
+    return result.stdout;
   } catch (_) {
     return null;
   }
@@ -83,6 +83,13 @@ Future<HostFacts> readHostFacts({
   CommandRunner run = _run,
 }) async {
   final host = platform ?? HostPlatform.current();
+  if (host.isWeb) {
+    return const HostFacts(
+      platformName: 'Browser',
+      osVersion: 'served by the host',
+      cpuCount: 0,
+    );
+  }
   // The two probes are independent processes (on Windows each is a PowerShell
   // launch), so they run together: sequentially the panel waited for two process
   // startups before it could name the machine at all. Neither probe throws — a
@@ -101,7 +108,7 @@ Future<HostFacts> readHostFacts({
 }
 
 Future<int?> _memoryBytes(HostPlatform host, CommandRunner run) async {
-  if (host.isLinux) {
+  if (host.isLinux && !host.isWeb) {
     try {
       final info = await File('/proc/meminfo').readAsString();
       final match = RegExp(

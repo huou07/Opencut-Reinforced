@@ -57,6 +57,7 @@ in_scope=(
   docs/operations/verification.md
   docs/operations/local-macos.md
   docs/operations/local-lab.md
+  docs/operations/github-release.md
   docs/operations/ui-harness.md
   docs/operations/git.md
   docs/operations/permissions.md

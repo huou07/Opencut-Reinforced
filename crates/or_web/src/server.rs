@@ -45,8 +45,10 @@ pub fn workspace_generation() -> u64 {
 /// How the server is reached.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WebServerConfig {
-    /// The interface to bind. `0.0.0.0` reaches the host's LAN and VPN addresses;
-    /// `127.0.0.1` is host-only.
+    /// The interface to bind: `127.0.0.1`, `auto` (loopback plus named VPN
+    /// interfaces of this host), or an explicit address list from `OR_WEB_BIND`.
+    /// A wildcard (`0.0.0.0`, `::`) is always refused — the surface, assistant
+    /// and shell API must never be reachable straight from the LAN.
     pub host: String,
     /// The port to bind. `0` asks the operating system for a free one.
     pub port: u16,
@@ -90,24 +92,37 @@ pub fn default_web_bind_addresses() -> Vec<IpAddr> {
     addresses
 }
 
+/// Whether `address` is a permitted bind target on this host.
+///
+/// Permitted: loopback (`127.0.0.0/8`, `::1`), an unspecified-for-binding
+/// loopback alias, or an IPv4 address currently assigned to a named VPN/tunnel
+/// interface of this host (the adapter's `vpn_ipv4_addresses()` — `wg*`,
+/// `tun*`, `tailscale*`, `zt*`, `ipsec*` on Linux; explicitly named ones on
+/// macOS, never system `utun*`). Anything else — a LAN address, a public
+/// address, a Docker bridge or a link-local address — is refused, because the
+/// embedded surface, the Assistant host API and the shell API must never be
+/// reachable straight from the LAN or the internet. The rule is about the
+/// address the OS actually assigned to a VPN interface, not a hardcoded IP
+/// range or interface name.
+fn bind_address_is_permitted(address: IpAddr, vpn_interfaces: &[IpAddr]) -> bool {
+    address.is_loopback() || vpn_interfaces.contains(&address)
+}
+
 /// Resolves `WebServerConfig::host` into concrete bind addresses.
 ///
 /// `auto` selects loopback plus active VPN interfaces (or `OR_WEB_BIND` when
-/// set). Wildcard addresses are refused unless
-/// `OR_WEB_ALLOW_INSECURE_LAN_BIND=1` is explicitly present.
+/// set; a literal `auto` in that variable means the same as unset). Every
+/// listed address must be a [permitted](bind_address_is_permitted) target: a
+/// wildcard (`0.0.0.0`, `::`) and any address that is not loopback or an
+/// address of a named VPN interface on this host is refused, including one
+/// typed into `OR_WEB_BIND`. Remote access is loopback plus the host's named
+/// VPN interfaces (the Linux `wg*`/`tun*` relay) or an explicit VPN address.
 pub fn resolve_web_bind_addresses(host: &str) -> Result<Vec<IpAddr>, WebServerError> {
-    let allow_wildcard = std::env::var("OR_WEB_ALLOW_INSECURE_LAN_BIND")
-        .ok()
-        .is_some_and(|value| {
-            matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes"
-            )
-        });
     let raw = host.trim();
     let env_bind = std::env::var("OR_WEB_BIND")
         .ok()
-        .filter(|value| !value.trim().is_empty());
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("auto"));
     let entries: Vec<String> = if raw.is_empty() || raw.eq_ignore_ascii_case("auto") {
         if let Some(env_bind) = env_bind {
             env_bind
@@ -129,14 +144,20 @@ pub fn resolve_web_bind_addresses(host: &str) -> Result<Vec<IpAddr>, WebServerEr
     if entries.is_empty() {
         return Err(WebServerError::InvalidAddress(host.to_owned()));
     }
+    let vpn_interfaces = vpn_ipv4_addresses();
     let mut addresses = Vec::new();
     for entry in entries {
         let address: IpAddr = entry
             .parse()
             .map_err(|_| WebServerError::InvalidAddress(entry.clone()))?;
-        if address.is_unspecified() && !allow_wildcard {
+        if address.is_unspecified() {
             return Err(WebServerError::InvalidAddress(format!(
-                "{address} (wildcard bind refused; use 127.0.0.1, 'auto', a VPN IP list, or opt in with OR_WEB_ALLOW_INSECURE_LAN_BIND=1)"
+                "{address} (a wildcard bind is refused: the web surface, assistant and shell API must never be exposed on the LAN; use 127.0.0.1, 'auto' for loopback plus named VPN interfaces, or an explicit VPN address)"
+            )));
+        }
+        if !bind_address_is_permitted(address, &vpn_interfaces) {
+            return Err(WebServerError::InvalidAddress(format!(
+                "{address} (refused: only loopback and this host's named VPN interface addresses may be bound; the web surface, assistant and shell API are never opened to the LAN or the internet)"
             )));
         }
         if !addresses.contains(&address) {
@@ -230,6 +251,18 @@ pub trait WebTranscriptionControl: Send + Sync {
     fn begin_download(&self, model_id: &str) -> Result<serde_json::Value, FrameError>;
     fn finish_download(&self, download_id: &str) -> Result<serde_json::Value, FrameError>;
     fn cancel_download(&self, download_id: &str) -> Result<(), FrameError>;
+    /// Downloads and installs a model on the host itself.
+    ///
+    /// A browser cannot write the host's model destination, so the page asks
+    /// the host to run the same begin/verify/finish lifecycle the desktop
+    /// performs in Dart.
+    fn host_download(&self, model_id: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = model_id;
+        Err(FrameError {
+            code: "TRANSCRIPTION_UNAVAILABLE".to_owned(),
+            message: "this surface cannot download a speech model on the host".to_owned(),
+        })
+    }
     fn proposal(&self, job_id: &str) -> Result<Option<serde_json::Value>, FrameError>;
     fn clear_proposal(&self, job_id: &str) -> Result<(), FrameError>;
 }
@@ -268,6 +301,17 @@ pub trait WebProjectActions: Send + Sync {
         Err(FrameError {
             code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
             message: "this surface cannot remove local AI models".to_owned(),
+        })
+    }
+
+    /// Downloads one model whose catalog `source` is a direct file URL, verifies
+    /// it and installs it into the managed store (the one-click path for the
+    /// matting models; the beat model stays install-from-file).
+    fn download_ai_model(&self, model_id: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = model_id;
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot download local AI models".to_owned(),
         })
     }
 
@@ -885,6 +929,176 @@ pub trait WebProjectHosting: Send + Sync {
         Err(FrameError {
             code: "WEB_MACHINE_PROFILE_UNSUPPORTED".to_owned(),
             message: "this surface cannot describe this machine".to_owned(),
+        })
+    }
+
+    /// The host's bundled and user-installed runtime facts, for the Web
+    /// Resources and External tools panels (`GET /api/runtime`).
+    fn runtime_snapshot(&self) -> Result<serde_json::Value, FrameError> {
+        Err(FrameError {
+            code: "WEB_RUNTIME_UNSUPPORTED".to_owned(),
+            message: "this surface cannot inspect the host's runtime".to_owned(),
+        })
+    }
+
+    /// Downloads and installs the pinned speech runtime on the host.
+    fn install_speech_runtime(&self) -> Result<serde_json::Value, FrameError> {
+        Err(FrameError {
+            code: "WEB_RUNTIME_UNSUPPORTED".to_owned(),
+            message: "this surface cannot install the speech runtime".to_owned(),
+        })
+    }
+
+    /// Copies a host folder into the user speech-runtime folder.
+    fn add_speech_runtime_files(&self, source: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = source;
+        Err(FrameError {
+            code: "WEB_RUNTIME_UNSUPPORTED".to_owned(),
+            message: "this surface cannot add speech runtime files".to_owned(),
+        })
+    }
+
+    /// Removes the files recorded by a host speech-runtime install.
+    fn remove_speech_runtime(&self) -> Result<serde_json::Value, FrameError> {
+        Err(FrameError {
+            code: "WEB_RUNTIME_UNSUPPORTED".to_owned(),
+            message: "this surface cannot remove the speech runtime".to_owned(),
+        })
+    }
+
+    /// The host's measured performance report (CPU/GPU/encoders/decoders/plans).
+    fn performance_report(&self) -> Result<serde_json::Value, FrameError> {
+        Err(FrameError {
+            code: "WEB_PERFORMANCE_UNSUPPORTED".to_owned(),
+            message: "this surface cannot describe host performance".to_owned(),
+        })
+    }
+
+    /// The encoding plan for one performance profile on the host.
+    fn encoding_plan(
+        &self,
+        profile: &str,
+        preferred_h264_encoder: Option<&str>,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (profile, preferred_h264_encoder);
+        Err(FrameError {
+            code: "WEB_PERFORMANCE_UNSUPPORTED".to_owned(),
+            message: "this surface cannot resolve host encoding plans".to_owned(),
+        })
+    }
+
+    /// Stores the host graphics backend preference for the next start.
+    fn set_graphics_preference(&self, backend: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = backend;
+        Err(FrameError {
+            code: "WEB_PERFORMANCE_UNSUPPORTED".to_owned(),
+            message: "this surface cannot change host graphics preferences".to_owned(),
+        })
+    }
+
+    /// Global host AI model catalog (independent of the open project).
+    fn ai_models_catalog(&self) -> Result<serde_json::Value, FrameError> {
+        Err(FrameError {
+            code: "WEB_AI_MODELS_UNSUPPORTED".to_owned(),
+            message: "this surface cannot manage host local AI models".to_owned(),
+        })
+    }
+
+    fn install_ai_model(
+        &self,
+        model_id: &str,
+        source_path: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (model_id, source_path);
+        Err(FrameError {
+            code: "WEB_AI_MODELS_UNSUPPORTED".to_owned(),
+            message: "this surface cannot install host local AI models".to_owned(),
+        })
+    }
+
+    fn remove_ai_model(&self, model_id: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = model_id;
+        Err(FrameError {
+            code: "WEB_AI_MODELS_UNSUPPORTED".to_owned(),
+            message: "this surface cannot remove host local AI models".to_owned(),
+        })
+    }
+
+    fn download_ai_model(&self, model_id: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = model_id;
+        Err(FrameError {
+            code: "WEB_AI_MODELS_UNSUPPORTED".to_owned(),
+            message: "this surface cannot download host local AI models".to_owned(),
+        })
+    }
+
+    /// Global companion-tool catalog, run state and jobs on the host.
+    fn companion_tools(&self) -> Result<serde_json::Value, FrameError> {
+        Err(FrameError {
+            code: "WEB_COMPANION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot list companion tools".to_owned(),
+        })
+    }
+
+    fn check_companion_tool(&self, id: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = id;
+        Err(FrameError {
+            code: "WEB_COMPANION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot check companion tools".to_owned(),
+        })
+    }
+
+    fn launch_companion_tool(&self, id: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = id;
+        Err(FrameError {
+            code: "WEB_COMPANION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot launch companion tools".to_owned(),
+        })
+    }
+
+    fn companion_runs(&self) -> Result<serde_json::Value, FrameError> {
+        Err(FrameError {
+            code: "WEB_COMPANION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot read companion runs".to_owned(),
+        })
+    }
+
+    fn start_companion_job(
+        &self,
+        request: &serde_json::Value,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = request;
+        Err(FrameError {
+            code: "WEB_COMPANION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot start companion jobs".to_owned(),
+        })
+    }
+
+    fn stop_companion_job(&self, id: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = id;
+        Err(FrameError {
+            code: "WEB_COMPANION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot stop companion jobs".to_owned(),
+        })
+    }
+
+    fn describe_companion_input(
+        &self,
+        id: &str,
+        input_path: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (id, input_path);
+        Err(FrameError {
+            code: "WEB_COMPANION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot describe companion input".to_owned(),
+        })
+    }
+
+    fn run_companion_setup(&self, id: &str, remove: bool) -> Result<serde_json::Value, FrameError> {
+        let _ = (id, remove);
+        Err(FrameError {
+            code: "WEB_COMPANION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot run companion setup".to_owned(),
         })
     }
 }
@@ -1672,7 +1886,7 @@ impl WebServer {
             bundle: config.bundle.clone(),
             exports: std::sync::Mutex::new(std::collections::VecDeque::new()),
             uploads: std::sync::Mutex::new(HashMap::new()),
-            assistant: Arc::new(AssistantService::new()),
+            assistant: crate::assistant::shared_assistant_service(),
             audio_cache: std::sync::Mutex::new(AudioWindowCache::default()),
         });
         let mut workers = Vec::new();
@@ -2508,6 +2722,23 @@ fn route(request: &Request, context: &Context) -> Route {
                     Err(error) => Route::Respond(Response::error(503, &error.code, &error.message)),
                 };
             }
+            "/api/runtime" => {
+                return match context.projects.runtime_snapshot() {
+                    Ok(snapshot) => {
+                        Route::Respond(Response::json(200, snapshot.to_string().into_bytes()))
+                    }
+                    Err(error) => Route::Respond(Response::error(503, &error.code, &error.message)),
+                };
+            }
+            "/api/performance/report" => {
+                return Route::Respond(host_value_response(context.projects.performance_report()));
+            }
+            "/api/companion/tools" => {
+                return Route::Respond(host_value_response(context.projects.companion_tools()));
+            }
+            "/api/companion/runs" => {
+                return Route::Respond(host_value_response(context.projects.companion_runs()));
+            }
             "/api/export/queue" => return Route::Respond(export_queue_snapshot_route()),
             // Which catalogue assets this project uses, as the lines the catalogue owes
             // for them. The rule lives in `or_core::credit_lines` and the bridge answers
@@ -2525,7 +2756,9 @@ fn route(request: &Request, context: &Context) -> Route {
             "/api/tts/engines" => return Route::Respond(crate::tts::local_engines()),
             "/api/transcription/model" => return Route::Respond(transcription_model(context)),
             "/api/transcription/models" => return Route::Respond(transcription_models(context)),
-            "/api/ai-models" => return Route::Respond(ai_models_catalog(context)),
+            "/api/ai-models" => {
+                return Route::Respond(host_value_response(context.projects.ai_models_catalog()));
+            }
             "/api/luts" => return Route::Respond(lut_catalog(context)),
             "/api/effects/transitions" => {
                 return Route::Respond(transition_preset_catalog(context));
@@ -2610,6 +2843,9 @@ fn route(request: &Request, context: &Context) -> Route {
     if request.method == "POST" {
         return match path {
             "/api/assistant/connect" => Route::Respond(assistant_connect(request, context)),
+            "/api/assistant/install-adapter" => {
+                Route::Respond(assistant_install_adapter(request, context))
+            }
             "/api/assistant/workspace" => Route::Respond(assistant_workspace(request, context)),
             "/api/assistant/prompt" => Route::Respond(assistant_prompt(request, context)),
             "/api/assistant/new-session" => Route::Respond(assistant_new_session(context)),
@@ -2653,8 +2889,142 @@ fn route(request: &Request, context: &Context) -> Route {
             "/api/tts/engine/install" => Route::Respond(crate::tts::local_engine_install(request)),
             "/api/tts/engine/start" => Route::Respond(crate::tts::local_engine_start(request)),
             "/api/tts/engine/stop" => Route::Respond(crate::tts::local_engine_stop(request)),
-            "/api/ai-models/install" => Route::Respond(ai_model_install_action(request, context)),
-            "/api/ai-models/remove" => Route::Respond(ai_model_remove_action(request, context)),
+            "/api/performance/plan" => {
+                let body = request.json().unwrap_or_else(|| serde_json::json!({}));
+                let profile = body
+                    .get("profile")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                let preferred = body
+                    .get("preferred_h264_encoder")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|value| !value.trim().is_empty());
+                Route::Respond(host_value_response(
+                    context.projects.encoding_plan(profile, preferred),
+                ))
+            }
+            "/api/performance/graphics" => {
+                let body = request.json().unwrap_or_else(|| serde_json::json!({}));
+                let backend = body
+                    .get("backend")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                Route::Respond(host_value_response(
+                    context.projects.set_graphics_preference(backend),
+                ))
+            }
+            "/api/companion/tools/check" => {
+                let body = request.json().unwrap_or_else(|| serde_json::json!({}));
+                let id = body
+                    .get("id")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                Route::Respond(host_value_response(
+                    context.projects.check_companion_tool(id),
+                ))
+            }
+            "/api/companion/tools/launch" => {
+                let body = request.json().unwrap_or_else(|| serde_json::json!({}));
+                let id = body
+                    .get("id")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                Route::Respond(host_value_response(
+                    context.projects.launch_companion_tool(id),
+                ))
+            }
+            "/api/companion/jobs/start" => {
+                let body = request.json().unwrap_or_else(|| serde_json::json!({}));
+                Route::Respond(host_value_response(
+                    context.projects.start_companion_job(&body),
+                ))
+            }
+            "/api/companion/jobs/stop" => {
+                let body = request.json().unwrap_or_else(|| serde_json::json!({}));
+                let id = body
+                    .get("id")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                Route::Respond(host_value_response(context.projects.stop_companion_job(id)))
+            }
+            "/api/companion/describe" => {
+                let body = request.json().unwrap_or_else(|| serde_json::json!({}));
+                let id = body
+                    .get("id")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                let input = body
+                    .get("input_path")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                Route::Respond(host_value_response(
+                    context.projects.describe_companion_input(id, input),
+                ))
+            }
+            "/api/companion/tools/setup" => {
+                let body = request.json().unwrap_or_else(|| serde_json::json!({}));
+                let id = body
+                    .get("id")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                let remove = body
+                    .get("remove")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                Route::Respond(host_value_response(
+                    context.projects.run_companion_setup(id, remove),
+                ))
+            }
+            "/api/ai-models/install" => {
+                let body = request.json().unwrap_or_else(|| serde_json::json!({}));
+                let model_id = body
+                    .get("model_id")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                let source_path = body
+                    .get("source_path")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                Route::Respond(host_value_response(
+                    context.projects.install_ai_model(model_id, source_path),
+                ))
+            }
+            "/api/ai-models/remove" => {
+                let body = request.json().unwrap_or_else(|| serde_json::json!({}));
+                let model_id = body
+                    .get("model_id")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                Route::Respond(host_value_response(
+                    context.projects.remove_ai_model(model_id),
+                ))
+            }
+            "/api/ai-models/download" => {
+                let body = request.json().unwrap_or_else(|| serde_json::json!({}));
+                let model_id = body
+                    .get("model_id")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                Route::Respond(host_value_response(
+                    context.projects.download_ai_model(model_id),
+                ))
+            }
+            "/api/runtime/speech/install" => {
+                Route::Respond(runtime_action(context.projects.install_speech_runtime()))
+            }
+            "/api/runtime/speech/add" => {
+                let body = request.json().unwrap_or_else(|| serde_json::json!({}));
+                let source = body
+                    .get("source")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                Route::Respond(runtime_action(
+                    context.projects.add_speech_runtime_files(source),
+                ))
+            }
+            "/api/runtime/speech/remove" => {
+                Route::Respond(runtime_action(context.projects.remove_speech_runtime()))
+            }
             "/api/luts/import" => Route::Respond(lut_import_action(request, context)),
             "/api/luts/remove" => Route::Respond(lut_remove_action(request, context)),
             "/api/effects/transitions/save" => {
@@ -2677,6 +3047,9 @@ fn route(request: &Request, context: &Context) -> Route {
             }
             "/api/transcription/model/download/cancel" => {
                 Route::Respond(transcription_model_action(request, context, 4))
+            }
+            "/api/transcription/model/download/host" => {
+                Route::Respond(transcription_host_download(request, context))
             }
             "/api/transcription/proposal" => {
                 Route::Respond(transcription_proposal_route(request, context))
@@ -4187,95 +4560,6 @@ fn upload_media(
     }
 }
 
-fn ai_models_catalog(context: &Context) -> Response {
-    let surface = match project_surface(context) {
-        Ok(surface) => surface,
-        Err(response) => return response,
-    };
-    let Some(actions) = &surface.actions else {
-        return Response::error(
-            503,
-            "WEB_PROJECT_ACTION_UNSUPPORTED",
-            "this surface cannot manage local AI models",
-        );
-    };
-    match actions.ai_model_catalog() {
-        Ok(catalog) => json_response(catalog),
-        Err(error) => Response::error(409, &error.code, &error.message),
-    }
-}
-
-fn ai_model_install_action(request: &Request, context: &Context) -> Response {
-    let surface = match project_surface(context) {
-        Ok(surface) => surface,
-        Err(response) => return response,
-    };
-    let Some(actions) = &surface.actions else {
-        return Response::error(
-            503,
-            "WEB_PROJECT_ACTION_UNSUPPORTED",
-            "this surface cannot install local AI models",
-        );
-    };
-    let Some(body) = request.json() else {
-        return Response::error(
-            400,
-            "WEB_INVALID_BODY",
-            "the body must name a model and file",
-        );
-    };
-    let model_id = body
-        .get("model_id")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    let source_path = body
-        .get("source_path")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    let (Some(model_id), Some(source_path)) = (model_id, source_path) else {
-        return Response::error(
-            400,
-            "WEB_INVALID_BODY",
-            "model_id and source_path are required",
-        );
-    };
-    match actions.install_ai_model(model_id, source_path) {
-        Ok(result) => json_response(result),
-        Err(error) => Response::error(409, &error.code, &error.message),
-    }
-}
-
-fn ai_model_remove_action(request: &Request, context: &Context) -> Response {
-    let surface = match project_surface(context) {
-        Ok(surface) => surface,
-        Err(response) => return response,
-    };
-    let Some(actions) = &surface.actions else {
-        return Response::error(
-            503,
-            "WEB_PROJECT_ACTION_UNSUPPORTED",
-            "this surface cannot remove local AI models",
-        );
-    };
-    let Some(body) = request.json() else {
-        return Response::error(400, "WEB_INVALID_BODY", "the body must name a model");
-    };
-    let Some(model_id) = body
-        .get("model_id")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    else {
-        return Response::error(400, "WEB_INVALID_BODY", "model_id is required");
-    };
-    match actions.remove_ai_model(model_id) {
-        Ok(result) => json_response(result),
-        Err(error) => Response::error(409, &error.code, &error.message),
-    }
-}
-
 fn lut_catalog(context: &Context) -> Response {
     let surface = match project_surface(context) {
         Ok(surface) => surface,
@@ -4454,12 +4738,9 @@ fn transition_preset_delete_action(request: &Request, context: &Context) -> Resp
 
 /// The transcription model catalog and its install state.
 fn transcription_models(context: &Context) -> Response {
-    let Some(service) = transcription_service(context) else {
-        return Response::error(
-            503,
-            "TRANSCRIPTION_UNAVAILABLE",
-            "local transcription is not available on this host",
-        );
+    let service = match transcription_service(context) {
+        Ok(service) => service,
+        Err(response) => return response,
     };
     let models = service.models();
     Response::json(
@@ -4471,12 +4752,9 @@ fn transcription_models(context: &Context) -> Response {
 }
 
 fn transcription_model(context: &Context) -> Response {
-    let Some(service) = transcription_service(context) else {
-        return Response::error(
-            503,
-            "TRANSCRIPTION_UNAVAILABLE",
-            "local transcription is not available on this host",
-        );
+    let service = match transcription_service(context) {
+        Ok(service) => service,
+        Err(response) => return response,
     };
     let model = service.model();
     Response::json(
@@ -4487,18 +4765,29 @@ fn transcription_model(context: &Context) -> Response {
     )
 }
 
-fn transcription_service(context: &Context) -> Option<Arc<dyn WebTranscriptionControl>> {
-    let surface = context.projects.surface()?;
-    surface.transcription.clone()
-}
-
-fn transcription_proposal_route(request: &Request, context: &Context) -> Response {
-    let Some(service) = transcription_service(context) else {
-        return Response::error(
+/// The transcription control for the active project, or the refusal a page can
+/// act on.
+///
+/// A surface with no project answers `409 WEB_NO_PROJECT` ("open a project"),
+/// not `TRANSCRIPTION_UNAVAILABLE`: with no project open nothing is wrong with
+/// the speech runtime, and the old answer made an empty Home screen read like
+/// a broken installation (2026-12-30 audit). Only a project surface that really
+/// has no transcription control is reported unavailable.
+fn transcription_service(context: &Context) -> Result<Arc<dyn WebTranscriptionControl>, Response> {
+    let surface = context.projects.surface().ok_or_else(no_project)?;
+    surface.transcription.clone().ok_or_else(|| {
+        Response::error(
             503,
             "TRANSCRIPTION_UNAVAILABLE",
             "local transcription is not available on this host",
-        );
+        )
+    })
+}
+
+fn transcription_proposal_route(request: &Request, context: &Context) -> Response {
+    let service = match transcription_service(context) {
+        Ok(service) => service,
+        Err(response) => return response,
     };
     let Some(body) = request.json() else {
         return Response::error(400, "WEB_INVALID_BODY", "the body must be JSON");
@@ -4528,12 +4817,9 @@ fn transcription_proposal_route(request: &Request, context: &Context) -> Respons
 }
 
 fn transcription_clear_proposal_route(request: &Request, context: &Context) -> Response {
-    let Some(service) = transcription_service(context) else {
-        return Response::error(
-            503,
-            "TRANSCRIPTION_UNAVAILABLE",
-            "local transcription is not available on this host",
-        );
+    let service = match transcription_service(context) {
+        Ok(service) => service,
+        Err(response) => return response,
     };
     let Some(body) = request.json() else {
         return Response::error(400, "WEB_INVALID_BODY", "the body must be JSON");
@@ -4557,13 +4843,44 @@ fn transcription_clear_proposal_route(request: &Request, context: &Context) -> R
     }
 }
 
+fn runtime_action(result: Result<serde_json::Value, FrameError>) -> Response {
+    match result {
+        Ok(value) => json_response(value),
+        Err(error) => Response::error(503, &error.code, &error.message),
+    }
+}
+
+fn transcription_host_download(request: &Request, context: &Context) -> Response {
+    let service = match transcription_service(context) {
+        Ok(service) => service,
+        Err(response) => return response,
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must be JSON");
+    };
+    let Some(model_id) = body
+        .get("model_id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Response::error(400, "WEB_INVALID_BODY", "model_id is required");
+    };
+    match service.host_download(model_id) {
+        Ok(model) => Response::json(
+            200,
+            serde_json::json!({ "model": model })
+                .to_string()
+                .into_bytes(),
+        ),
+        Err(error) => Response::error(409, &error.code, &error.message),
+    }
+}
+
 fn transcription_model_action(request: &Request, context: &Context, action: u8) -> Response {
-    let Some(service) = transcription_service(context) else {
-        return Response::error(
-            503,
-            "TRANSCRIPTION_UNAVAILABLE",
-            "local transcription is not available on this host",
-        );
+    let service = match transcription_service(context) {
+        Ok(service) => service,
+        Err(response) => return response,
     };
     let Some(body) = request.json() else {
         return Response::error(400, "WEB_INVALID_BODY", "the body must be JSON");
@@ -4616,10 +4933,18 @@ fn json_response(body: serde_json::Value) -> Response {
     Response::json(200, body.to_string().into_bytes())
 }
 
+fn host_value_response(result: Result<serde_json::Value, FrameError>) -> Response {
+    match result {
+        Ok(body) => json_response(body),
+        Err(error) => Response::error(503, &error.code, &error.message),
+    }
+}
+
 fn assistant_error_response(error: FrameError) -> Response {
     let status = match error.code.as_str() {
         "ASSISTANT_HARNESS_NOT_FOUND"
         | "ASSISTANT_OR_CLI_MISSING"
+        | "ASSISTANT_SANDBOX_HOST_REQUIRED"
         | "ASSISTANT_START_FAILED"
         | "ASSISTANT_INITIALIZE_FAILED"
         | "ASSISTANT_SESSION_FAILED"
@@ -4656,6 +4981,49 @@ fn assistant_connect(request: &Request, context: &Context) -> Response {
     let harness_path = body.get("harness_path").and_then(serde_json::Value::as_str);
     let target = context.projects.assistant_target();
     assistant_result(context.assistant.connect(target, wanted, harness_path))
+}
+
+/// Installs the ACP adapter of one harness into OR's managed folder
+/// (`<app_data_root>/assistant/adapters/<kind>`), and connects in one step
+/// when the body carries `connect: true`.
+///
+/// The answer names the harness kind, whether this call installed it or found
+/// an existing install, and — with `connect: true` — the same session payload
+/// `POST /api/assistant/connect` answers. A failure carries the real npm stderr
+/// tail so the UI can show why.
+fn assistant_install_adapter(request: &Request, context: &Context) -> Response {
+    let body = assistant_body(request).unwrap_or_else(|| serde_json::json!({}));
+    let Some(kind) = assistant_harness_field(&body) else {
+        return Response::error(
+            400,
+            "ASSISTANT_ADAPTER_KIND_MISSING",
+            "the harness kind to install is missing",
+        );
+    };
+    let connect = body
+        .get("connect")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let target = context.projects.assistant_target();
+    let answer = context.assistant.install_adapter(target, kind, connect);
+    if answer.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
+        return json_response(answer);
+    }
+    let code = answer
+        .get("code")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("ASSISTANT_ADAPTER_INSTALL_FAILED");
+    let message = answer
+        .get("message")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("the ACP adapter could not be installed");
+    let status = match code {
+        "ASSISTANT_ADAPTER_NODE_MISSING" | "ASSISTANT_ADAPTER_NPM_MISSING" => 503,
+        "ASSISTANT_ADAPTER_UNKNOWN" => 400,
+        "ASSISTANT_ADAPTER_LAUNCHER_MISSING" => 502,
+        _ => 500,
+    };
+    Response::error(status, code, message)
 }
 
 fn assistant_workspace(request: &Request, context: &Context) -> Response {
@@ -5198,10 +5566,64 @@ fn application_response(response: ApplicationResponse) -> Response {
             });
             Response::json(409, body.to_string().into_bytes())
         }
+        ApplicationResponse::Query(result) => {
+            // The window's media rows carry `source_available` from the bridge's
+            // view; the page reads the core's query result, which is the
+            // project's own document type and must not grow a host-only field.
+            // Annotating the answer here gives both surfaces the same answer to
+            // "is this file still on disk?" so a missing source reads as missing
+            // on the page too.
+            let mut value = match serde_json::to_value(ApplicationResponse::Query(result)) {
+                Ok(value) => value,
+                Err(error) => {
+                    return Response::error(500, "WEB_ENCODE_FAILED", &error.to_string());
+                }
+            };
+            if let Some(result) = value.get_mut("result") {
+                annotate_media_source_availability(result);
+            }
+            match serde_json::to_vec(&value) {
+                Ok(body) => Response::json(200, body),
+                Err(error) => Response::error(500, "WEB_ENCODE_FAILED", &error.to_string()),
+            }
+        }
         response => match serde_json::to_vec(&response) {
             Ok(body) => Response::json(200, body),
             Err(error) => Response::error(500, "WEB_ENCODE_FAILED", &error.to_string()),
         },
+    }
+}
+
+/// Adds the host's `source_available` flag to every media item a query result
+/// carries (`media.list` page rows and a single `media.get` item), the same
+/// question `MediaSourceRef::is_available` answers for the window's rows.
+fn annotate_media_source_availability(result: &mut serde_json::Value) {
+    if let Some(items) = result
+        .get_mut("media_page")
+        .and_then(|page| page.get_mut("items"))
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for item in items {
+            annotate_media_item_source_availability(item);
+        }
+    }
+    if let Some(item) = result.get_mut("media_item") {
+        annotate_media_item_source_availability(item);
+    }
+}
+
+fn annotate_media_item_source_availability(item: &mut serde_json::Value) {
+    let available = item
+        .get("source")
+        .cloned()
+        .and_then(|source| serde_json::from_value::<or_core::MediaSourceRef>(source).ok())
+        .map(|source| source.is_available())
+        .unwrap_or(true);
+    if let Some(object) = item.as_object_mut() {
+        object.insert(
+            "source_available".to_owned(),
+            serde_json::Value::Bool(available),
+        );
     }
 }
 
@@ -5383,10 +5805,19 @@ fn media_page(request: &Request, context: &Context) -> Response {
         envelope.0, envelope.1, offset, limit, query,
     ));
     match surface.host.application(request) {
-        Ok(ApplicationResponse::Query(result)) => match serde_json::to_vec(&result) {
-            Ok(body) => Response::json(200, body),
-            Err(error) => Response::error(500, "WEB_ENCODE_FAILED", &error.to_string()),
-        },
+        Ok(ApplicationResponse::Query(result)) => {
+            let mut value = match serde_json::to_value(&result) {
+                Ok(value) => value,
+                Err(error) => {
+                    return Response::error(500, "WEB_ENCODE_FAILED", &error.to_string());
+                }
+            };
+            annotate_media_source_availability(&mut value);
+            match serde_json::to_vec(&value) {
+                Ok(body) => Response::json(200, body),
+                Err(error) => Response::error(500, "WEB_ENCODE_FAILED", &error.to_string()),
+            }
+        }
         Ok(ApplicationResponse::Error(error)) => Response::json(
             409,
             serde_json::json!({ "code": &error.code, "message": error.to_string() })
@@ -5649,6 +6080,9 @@ fn thumbnail_variant(
                     && std::fs::rename(&temporary, &output).is_ok()
                 {
                     let _ = std::fs::remove_file(&input);
+                    // The thumbnail cache had no cap: every optimised variant
+                    // ever made stayed forever. Keep the newest 512 (~2 MB).
+                    crate::support_cache::prune_directory_to_newest(&directory, 512);
                     return Ok(Some((
                         bytes,
                         if format == "avif" {
@@ -6128,7 +6562,7 @@ fn project_snapshot(request: &Request, context: &Context) -> Response {
         .get("media_limit")
         .and_then(serde_json::Value::as_u64)
         .unwrap_or(100)
-        .clamp(1, 200) as usize;
+        .clamp(1, or_core::MAX_MEDIA_PAGE_SIZE as u64) as usize;
     let media_query = body
         .get("media_query")
         .and_then(serde_json::Value::as_str)
@@ -6137,12 +6571,12 @@ fn project_snapshot(request: &Request, context: &Context) -> Response {
         .get("clip_limit")
         .and_then(serde_json::Value::as_u64)
         .unwrap_or(100)
-        .clamp(1, 200) as usize;
+        .clamp(1, or_core::MAX_TIMELINE_CLIP_PAGE_SIZE as u64) as usize;
     let marker_limit = body
         .get("marker_limit")
         .and_then(serde_json::Value::as_u64)
         .unwrap_or(100)
-        .clamp(1, 200) as usize;
+        .clamp(1, or_core::MAX_TIMELINE_MARKER_PAGE_SIZE as u64) as usize;
 
     let summary = match surface.host.describe() {
         Ok(described) => described.summary,
@@ -6237,6 +6671,10 @@ fn project_snapshot(request: &Request, context: &Context) -> Response {
         Ok(value) => value,
         Err(response) => return response,
     };
+    // The media rows carry the host's availability flag here too: the client
+    // reads the same rows from the snapshot as from media.list.
+    let mut media = media;
+    annotate_media_source_availability(&mut media);
     // All media items are included once so clip parsing does not fan out into one
     // media.list per track on a remote page.
     let mut media_items: Vec<serde_json::Value> = Vec::new();

@@ -33,6 +33,12 @@ RELEASE = "https://github.com/ggml-org/whisper.cpp/releases/download/b5454"
 
 # Pinned exactly as apps/or_app/lib/updates/resource_center.dart pins them, so a
 # packaged build and an in-app repair install the same engine.
+#
+# macOS/arm64 is deliberately absent: upstream whisper.cpp b5454 publishes no
+# macOS CLI archive (only an xcframework). The DMG ships the `whisper-cli` built
+# from source by `scripts/build_macos_whisper_cli.sh` (GGML_METAL=ON,
+# GGML_METAL_EMBED_LIBRARY=ON) via `--whisper-cli`, and the app offers no
+# download "repair" for it rather than pointing at a fabricated URL.
 ARCHIVES = {
     ("windows", "amd64"): (
         "whisper-bin-x64.zip",

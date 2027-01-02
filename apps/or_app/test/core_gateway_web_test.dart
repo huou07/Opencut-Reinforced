@@ -150,20 +150,25 @@ void main() {
     },
   );
 
-  test(
-    'the machine-level members say what is missing rather than guess',
-    () async {
-      final gateway = WebCoreGateway(_Answers(const {}));
-      expect(
-        () => gateway.performanceReport(),
-        throwsA(
-          isA<UnsupportedError>().having(
-            (e) => e.message,
-            'message',
-            contains('remote-web-shares-the-window'),
-          ),
+  test('the machine-level members read the host report and refuse an incomplete one', () async {
+    // The host publishes the Performance report (`/api/performance/report`,
+    // Round 1 of the 2026-12-28 audit: the page used to refuse these with
+    // `remote-web-shares-the-window`). A host that answers without the
+    // required fields must still be refused rather than guessed at.
+    final gateway = WebCoreGateway(_Answers(const {}));
+    await expectLater(
+      gateway.performanceReport(),
+      throwsA(
+        isA<ProjectGatewayException>().having(
+          (e) => e.code,
+          'code',
+          'WEB_FIELD_MISSING',
         ),
-      );
-    },
-  );
+      ),
+    );
+    await expectLater(
+      gateway.encodingPlan(profile: 'automatic'),
+      throwsA(isA<ProjectGatewayException>()),
+    );
+  });
 }

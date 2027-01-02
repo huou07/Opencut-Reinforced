@@ -28,6 +28,15 @@ pub fn set_file_executable(path: String) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+/// Runs the application's one-time startup migration (macOS: the legacy
+/// `Opencut Reinforced` data folder is copied into the bundle-id root once).
+///
+/// Called by the application's Dart entrypoints (`main.dart`) after the bridge
+/// loads, never by the `or` CLI, so a read-only CLI verb cannot move data.
+pub fn run_startup_migration() {
+    crate::platform::run_startup_migration();
+}
+
 pub fn app_info() -> AppInfo {
     crate::platform::install_active_platform();
     let info = or_core::app_info();

@@ -244,6 +244,12 @@ class HostSessionStore implements SessionStore {
     }
   }
 
+  /// The browser has no local file to watch: the host's workspace events reach
+  /// the page through the Web Remote transport's `workspace_changed` frame,
+  /// which the shell already listens to.
+  @override
+  Stream<void>? watch() => null;
+
   /// The host owns the open tabs; the browser owns the tab ORDER, GROUP labels
   /// and per-tab view, which are this window's arrangement rather than host
   /// project content.

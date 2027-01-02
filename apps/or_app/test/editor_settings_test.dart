@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/production/editor_settings.dart';
+import 'package:or_app/production/editor_settings_factory.dart';
 
 void main() {
   test('the inspector starts hidden and the preference round-trips', () async {
@@ -77,6 +78,52 @@ void main() {
       expect(store.lastKnown?.showGuides, isTrue);
     },
   );
+
+  test('repeated loads reuse the cached value until the file changes', () async {
+    // Round 2 of the 2026-12-28 audit: the shell read `editor-settings.json` at
+    // launch, again on every project open and on Settings/Export surfaces. The
+    // store now remembers the stat stamp of the file it read, so an unchanged
+    // file is not read and decoded again; a replaced file (atomic temp+rename,
+    // a different size or modification time) is re-read.
+    final directory = await Directory.systemTemp.createTemp('or-editor-stamp-');
+    addTearDown(() => directory.delete(recursive: true));
+    final store = EditorSettingsStore(supportDirectory: () async => directory);
+    final file = File(
+      '${directory.path}${Platform.pathSeparator}editor-settings.json',
+    );
+
+    // The first load (missing file) caches the default.
+    expect((await store.load()).showInspector, isFalse);
+
+    await store.save(const EditorSettings(showInspector: true));
+    expect((await store.load()).showInspector, isTrue);
+
+    // A second load with an unchanged file returns the same cached value.
+    final before = await file.stat();
+    final second = await store.load();
+    expect(second.showInspector, isTrue);
+    final after = await file.stat();
+    expect(after.modified, before.modified);
+    expect(after.size, before.size);
+
+    // Another writer replaces the file atomically (as the browser path or a
+    // second surface would): the next load must see the new value.
+    final temp = File('${file.path}.tmp-other');
+    await temp.writeAsString('{"version": 6, "show_inspector": false}');
+    await temp.rename(file.path);
+    expect((await store.load()).showInspector, isFalse);
+  });
+
+  test('the default store is one shared instance, so its cache is shared', () {
+    // main() reads the settings for the graphics backend before runApp, then the
+    // shell and Settings read them again. Before Round 2 each call built a new
+    // store and re-read editor-settings.json; one process-wide instance shares
+    // the stamp cache.
+    expect(
+      identical(defaultEditorSettingsStore(), defaultEditorSettingsStore()),
+      isTrue,
+    );
+  });
 
   test('an update without a prior load reads the file first', () async {
     var saved = const EditorSettings(

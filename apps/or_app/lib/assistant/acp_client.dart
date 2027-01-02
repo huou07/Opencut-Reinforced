@@ -23,6 +23,11 @@ import '../support/host_platform.dart';
 /// that owns the same ACP process. Both expose the same ACP operations, so the
 /// panel, transcript and permission code above this boundary do not branch on
 /// where the harness runs.
+/// Optional capability: stop the active run and wait for the host's ack.
+abstract interface class AssistantRunStopper {
+  Future<void> stopRun();
+}
+
 abstract class AssistantClient {
   String? get sessionId;
   set sessionId(String? value);
@@ -79,6 +84,17 @@ abstract class AssistantClient {
 
   /// The host's assistant status, for a page that cannot run the detector.
   Future<Map<String, Object?>> remoteStatus() async => const {};
+
+  /// Installs the ACP adapter of one harness into OR's managed folder on the
+  /// host (`<app_data_root>/assistant/adapters/<kind>`) and connects in one
+  /// step. A local client answers an empty map (the desktop window drives the
+  /// same host-owned service in production; a test-injected local client has
+  /// no host). The answer carries `ok`, `installed`, and — when `connect` was
+  /// requested — `connected` / `connect_error`.
+  Future<Map<String, Object?>> installAcpAdapter({
+    required String kind,
+    bool connect = true,
+  }) async => const {};
 
   /// The harness binary the host launched, empty for a local session.
   String get remoteHarnessPath => '';
@@ -258,6 +274,12 @@ class AcpClient implements AssistantClient {
 
   @override
   Future<Map<String, Object?>> remoteStatus() async => const {};
+
+  @override
+  Future<Map<String, Object?>> installAcpAdapter({
+    required String kind,
+    bool connect = true,
+  }) async => const {};
 
   @override
   String get remoteHarnessPath => '';

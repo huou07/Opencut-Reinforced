@@ -1,9 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path_provider/path_provider.dart';
-
 import 'assistant_models.dart';
+import '../support/host_platform.dart';
 
 /// One assistant session's durable configuration and usage metadata.
 ///
@@ -112,7 +111,7 @@ class AssistantStoredSession {
 /// directory. Browser sessions are persisted by the host's own service instead.
 class AssistantSessionStore {
   AssistantSessionStore({Future<Directory> Function()? supportDirectory})
-    : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
+    : _supportDirectory = supportDirectory ?? defaultSupportDirectory;
 
   final Future<Directory> Function() _supportDirectory;
 

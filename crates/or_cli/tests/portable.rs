@@ -228,24 +228,26 @@ fn context_and_notes_follow_edits_and_survive_project_copy_and_source_extract() 
     assert_eq!(verify["context_in_sync"], true);
 
     // Corrupt a stored blob in the saved project; verification reports it.
+    // Schema 22 keeps blob payloads in the binary store after the JSON header
+    // line: flip a byte of the first blob's payload there.
     let corrupted = moved_dir.join("corrupted.orproj");
-    let mut value: Value = serde_json::from_str(&std::fs::read_to_string(&moved).unwrap()).unwrap();
-    let blob_key = value["project"]["authoring_bundle"]["blobs"]
+    let stored = std::fs::read(&moved).unwrap();
+    let newline = stored
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .expect("schema 22 header line");
+    let header: Value = serde_json::from_slice(&stored[..newline]).unwrap();
+    let first = header["project"]["authoring_bundle"]["blobs"]
         .as_object()
         .unwrap()
-        .keys()
+        .values()
         .next()
-        .unwrap()
-        .clone();
-    let data = value["project"]["authoring_bundle"]["blobs"][&blob_key]["data"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let mut bytes = data.into_bytes();
-    bytes[0] = if bytes[0] == b'A' { b'B' } else { b'A' };
-    value["project"]["authoring_bundle"]["blobs"][&blob_key]["data"] =
-        json!(String::from_utf8(bytes).unwrap());
-    std::fs::write(&corrupted, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+        .unwrap();
+    let offset = first["offset"].as_u64().unwrap() as usize;
+    let mut bytes = stored.clone();
+    let index = newline + 1 + offset;
+    bytes[index] = if bytes[index] == b'A' { b'B' } else { b'A' };
+    std::fs::write(&corrupted, bytes).unwrap();
     let verify = ok_json(&[
         "project",
         "bundle",

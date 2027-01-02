@@ -9,6 +9,7 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import 'voice_recorder.dart';
+import '../support/host_platform.dart';
 
 class VoiceRecording {
   const VoiceRecording({
@@ -218,7 +219,7 @@ class _RecordVoiceDialogState extends State<RecordVoiceDialog>
     });
     try {
       final support =
-          await (widget.supportDirectory ?? getApplicationSupportDirectory)();
+          await (widget.supportDirectory ?? defaultSupportDirectory)();
       final directory = Directory(
         '${support.path}${Platform.pathSeparator}voice-samples',
       );

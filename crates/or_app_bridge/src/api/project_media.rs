@@ -294,15 +294,30 @@ impl ProjectHostHandle {
             noise_floor_db,
             reduction_db,
         ) {
-            Ok(result) => MediaCleanupResultView {
-                succeeded: true,
-                error_code: String::new(),
-                message: String::new(),
-                destination: result.destination.display().to_string(),
-                noise_floor_db: result.noise_floor_db,
-                reduction_db: result.reduction_db,
-                bytes_written: result.bytes_written,
-            },
+            Ok(result) => {
+                // The cleaned-audio scratch folder had no cap (2026-12-28
+                // survey): keep its newest 64 files, they are re-made on demand.
+                if result
+                    .destination
+                    .parent()
+                    .and_then(|parent| parent.file_name())
+                    .is_some_and(|name| name == "audio-cleanup")
+                {
+                    or_web::prune_directory_to_newest(
+                        result.destination.parent().unwrap_or(&result.destination),
+                        64,
+                    );
+                }
+                MediaCleanupResultView {
+                    succeeded: true,
+                    error_code: String::new(),
+                    message: String::new(),
+                    destination: result.destination.display().to_string(),
+                    noise_floor_db: result.noise_floor_db,
+                    reduction_db: result.reduction_db,
+                    bytes_written: result.bytes_written,
+                }
+            }
             Err(error) => MediaCleanupResultView::failure(
                 error.code().as_str(),
                 format!("noise reduction failed: {}", error.code().as_str()),

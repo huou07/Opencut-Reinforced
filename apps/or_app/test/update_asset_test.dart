@@ -58,4 +58,41 @@ void main() {
         .assetFor(isWindows: true, architecture: 'x64');
     expect(asset, isNull);
   });
+
+  test('Linux inside the Flatpak sandbox prefers the Flatpak bundle', () {
+    const release = [
+      'Opencut-Reinforced-0.1.9-arm64.dmg',
+      'Opencut-Reinforced-0.1.9-linux-x64.deb',
+      'Opencut-Reinforced-0.1.9-x86_64.flatpak',
+      'Opencut-Reinforced-0.1.9-windows-x64-setup.exe',
+      'SHA256SUMS.txt',
+    ];
+    final asset = _release(release)
+        .assetFor(isLinux: true, isFlatpak: true, architecture: 'x64');
+    expect(asset?.name, 'Opencut-Reinforced-0.1.9-x86_64.flatpak');
+  });
+
+  test('Linux outside Flatpak never picks the Flatpak bundle', () {
+    const release = [
+      'Opencut-Reinforced-0.1.9-linux-x64.deb',
+      'Opencut-Reinforced-0.1.9-x86_64.flatpak',
+    ];
+    final asset = _release(release)
+        .assetFor(isLinux: true, architecture: 'x64');
+    expect(asset?.name, endsWith('.deb'));
+  });
+
+  test('a Flatpak host with only a .deb release gets nothing to install', () {
+    final asset = _release(['Opencut-Reinforced-0.1.9-linux-x64.deb'])
+        .assetFor(isLinux: true, isFlatpak: true, architecture: 'x64');
+    expect(asset, isNull);
+  });
+
+  test('a Flatpak host picks the x86_64 bundle over arm64', () {
+    final asset = _release([
+      'Opencut-Reinforced-0.1.9-arm64.flatpak',
+      'Opencut-Reinforced-0.1.9-x86_64.flatpak',
+    ]).assetFor(isLinux: true, isFlatpak: true, architecture: 'x64');
+    expect(asset?.name, contains('x86_64'));
+  });
 }

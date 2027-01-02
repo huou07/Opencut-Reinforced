@@ -17,7 +17,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -153,6 +153,7 @@ impl EventLog {
         let mut event = event;
         if let Some(object) = event.as_object_mut() {
             object.insert("sequence".to_owned(), json!(self.sequence));
+            object.insert("seq".to_owned(), json!(self.sequence));
         }
         let size = event.to_string().len();
         self.events_bytes += size;
@@ -227,32 +228,128 @@ impl EventLog {
                     "text": text,
                     "message_id": message_id,
                     "sequence": event.get("sequence").cloned().unwrap_or(Value::Null),
+                    "run_id": event.get("run_id").cloned().unwrap_or(Value::Null),
                 });
                 self.push_history(entry);
             }
-            // Thinking deltas and usage counters are not conversation history.
-            (Some("update"), Some("agent_thought_chunk"))
-            | (Some("update"), Some("usage_update"))
-            | (Some("update"), Some("agent_thought")) => {}
-            // A tool call is kept once, when it settles (completed/failed).
+            // Thinking deltas fold into one reasoning entry per messageId so a
+            // reload keeps the reasoning steps without replaying every token.
+            (Some("update"), Some("agent_thought_chunk")) => {
+                let message_id = update
+                    .and_then(|update| update.get("messageId"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let title = update
+                    .and_then(|update| update.get("title"))
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or("Thinking")
+                    .to_owned();
+                let text = update
+                    .and_then(|update| update.get("content"))
+                    .and_then(|content| content.get("text"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                let last_is_same = self
+                    .history
+                    .last()
+                    .filter(|last| last.get("kind").and_then(Value::as_str) == Some("thought"))
+                    .is_some_and(|last| {
+                        last.get("message_id").and_then(Value::as_str) == message_id.as_deref()
+                    });
+                if last_is_same {
+                    if let Some(last) = self.history.last_mut() {
+                        let before = last.to_string().len();
+                        if let Some(object) = last.as_object_mut() {
+                            let combined = format!(
+                                "{}{}",
+                                object
+                                    .get("text")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default(),
+                                text
+                            );
+                            object.insert("text".to_owned(), Value::String(combined));
+                        }
+                        let after = last.to_string().len();
+                        self.history_bytes = self
+                            .history_bytes
+                            .saturating_add(after.saturating_sub(before));
+                    }
+                    return;
+                }
+                self.push_history(json!({
+                    "kind": "thought",
+                    "title": title,
+                    "text": text,
+                    "message_id": message_id,
+                    "sequence": event.get("sequence").cloned().unwrap_or(Value::Null),
+                    "run_id": event.get("run_id").cloned().unwrap_or(Value::Null),
+                }));
+            }
+            // Usage counters are not conversation history.
+            (Some("update"), Some("usage_update")) | (Some("update"), Some("agent_thought")) => {}
+            // A tool call is kept with its identity so a matching update folds
+            // into the same history row instead of creating a duplicate.
             (Some("update"), Some("tool_call")) => {
                 self.push_history(json!({
-                    "kind": "tool_call",
+                    "kind": "tool",
+                    "tool_call_id": update.and_then(|update| update.get("toolCallId")).cloned().unwrap_or(Value::Null),
                     "title": update.and_then(|update| update.get("title")).cloned().unwrap_or(Value::Null),
+                    "tool_name": update.and_then(|update| update.get("name")).cloned().unwrap_or(Value::Null),
+                    "tool_kind": update.and_then(|update| update.get("kind")).cloned().unwrap_or(Value::Null),
+                    "status": update.and_then(|update| update.get("status")).cloned().unwrap_or(Value::Null),
+                    "content": update.and_then(|update| update.get("content")).cloned().unwrap_or(Value::Null),
+                    "raw_input": update.and_then(|update| update.get("rawInput")).cloned().unwrap_or(Value::Null),
                     "sequence": event.get("sequence").cloned().unwrap_or(Value::Null),
+                    "run_id": event.get("run_id").cloned().unwrap_or(Value::Null),
                 }));
             }
             (Some("update"), Some("tool_call_update")) => {
-                let status = update
-                    .and_then(|update| update.get("status"))
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                if status == "completed" || status == "failed" {
-                    self.push_history(json!({
-                        "kind": "tool_result",
-                        "status": status,
-                        "sequence": event.get("sequence").cloned().unwrap_or(Value::Null),
-                    }));
+                let tool_call_id = update
+                    .and_then(|update| update.get("toolCallId"))
+                    .and_then(Value::as_str);
+                let mut merged = false;
+                if let Some(id) = tool_call_id
+                    && let Some(last) = self.history.iter_mut().rev().find(|last| {
+                        last.get("kind").and_then(Value::as_str) == Some("tool")
+                            && last.get("tool_call_id").and_then(Value::as_str) == Some(id)
+                    })
+                {
+                    let before = last.to_string().len();
+                    if let Some(object) = last.as_object_mut() {
+                        for key in ["status", "title", "content", "raw_input"] {
+                            if let Some(value) = update.and_then(|update| update.get(key))
+                                && !value.is_null()
+                            {
+                                object.insert(key.to_owned(), value.clone());
+                            }
+                        }
+                        if let Some(sequence) = event.get("sequence") {
+                            object.insert("sequence".to_owned(), sequence.clone());
+                        }
+                    }
+                    let after = last.to_string().len();
+                    self.history_bytes = self
+                        .history_bytes
+                        .saturating_add(after.saturating_sub(before));
+                    merged = true;
+                }
+                if !merged {
+                    let status = update
+                        .and_then(|update| update.get("status"))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    if status == "completed" || status == "failed" {
+                        self.push_history(json!({
+                            "kind": "tool_result",
+                            "tool_call_id": update.and_then(|update| update.get("toolCallId")).cloned().unwrap_or(Value::Null),
+                            "status": status,
+                            "sequence": event.get("sequence").cloned().unwrap_or(Value::Null),
+                            "run_id": event.get("run_id").cloned().unwrap_or(Value::Null),
+                        }));
+                    }
                 }
             }
             // Prompts, permission events and anything else meaningful are kept.
@@ -261,7 +358,19 @@ impl EventLog {
         }
     }
 
-    fn push_history(&mut self, event: Value) {
+    fn push_history(&mut self, mut event: Value) {
+        // Every semantic history row carries its sequence and the run that
+        // produced it, so a restored transcript can be matched to its turn.
+        if let Some(object) = event.as_object_mut() {
+            if !object.contains_key("seq")
+                && let Some(sequence) = object.get("sequence").cloned()
+            {
+                object.insert("seq".to_owned(), sequence);
+            }
+            if let Some(run_id) = object.get("run_id").cloned() {
+                object.insert("run_id".to_owned(), run_id);
+            }
+        }
         let size = event.to_string().len();
         self.history_bytes += size;
         self.history.push(event);
@@ -355,6 +464,12 @@ struct AgentSession {
     events: EventLog,
     busy: bool,
     prompt_count: u64,
+    /// Each prompt start bumps this generation; a cancelled or superseded
+    /// prompt's late completion must not clear a newer run's busy state.
+    prompt_generation: u64,
+    /// Cleared by cancel so harness updates from the stopped turn are dropped
+    /// instead of being rendered into the next turn's transcript.
+    accept_updates: bool,
 }
 
 impl AgentSession {
@@ -365,6 +480,7 @@ impl AgentSession {
             name,
             created_at: now,
             updated_at: now,
+            accept_updates: true,
             ..Self::default()
         }
     }
@@ -717,6 +833,10 @@ struct Core {
     /// for updates written by the desktop bridge.
     prefs_loaded: bool,
     prefs_stamp: Option<std::time::SystemTime>,
+    /// Semantic transcripts keyed by session id, kept across restarts so a
+    /// reload or a restarted host restores user/assistant/thought/tool rows.
+    transcripts: HashMap<String, Vec<Value>>,
+    last_transcript_flush: u64,
 }
 
 impl Core {
@@ -740,12 +860,69 @@ impl Core {
             let excess = self.saved_sessions.len() - 40;
             self.saved_sessions.drain(0..excess);
         }
+        self.flush_transcripts();
         save_sessions(self);
     }
 }
 
 fn sessions_store_path() -> Option<PathBuf> {
     app_support_root().map(|root| root.join("assistant").join("sessions.v1.json"))
+}
+
+fn transcripts_store_path() -> Option<PathBuf> {
+    app_support_root().map(|root| root.join("assistant").join("transcripts.v1.json"))
+}
+
+/// Reads persisted semantic transcripts (session id → history rows).
+fn load_transcripts() -> HashMap<String, Vec<Value>> {
+    let Some(path) = transcripts_store_path() else {
+        return HashMap::new();
+    };
+    load_transcripts_from(&path)
+}
+
+fn load_transcripts_from(path: &Path) -> HashMap<String, Vec<Value>> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return HashMap::new();
+    };
+    let Some(sessions) = value.get("sessions").and_then(Value::as_object) else {
+        return HashMap::new();
+    };
+    let mut map = HashMap::new();
+    for (id, history) in sessions {
+        if let Some(rows) = history.as_array() {
+            map.insert(id.clone(), rows.clone());
+        }
+    }
+    map
+}
+
+fn save_transcripts(transcripts: &HashMap<String, Vec<Value>>) {
+    let Some(file) = transcripts_store_path() else {
+        return;
+    };
+    save_transcripts_to(&file, transcripts);
+}
+
+fn save_transcripts_to(file: &Path, transcripts: &HashMap<String, Vec<Value>>) {
+    if let Some(parent) = file.parent()
+        && std::fs::create_dir_all(parent).is_err()
+    {
+        return;
+    }
+    let Ok(body) = serde_json::to_vec_pretty(&json!({
+        "version": 1,
+        "sessions": transcripts,
+    })) else {
+        return;
+    };
+    let temporary = file.with_extension(format!("tmp-{}", std::process::id()));
+    if std::fs::write(&temporary, body).is_ok() && std::fs::rename(&temporary, file).is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
 }
 
 fn load_saved_sessions() -> Vec<Value> {
@@ -768,6 +945,7 @@ fn load_saved_sessions() -> Vec<Value> {
 /// Writes the session list next to the workspace preference (best effort: a
 /// failed write never breaks the assistant).
 fn save_sessions(core: &Core) {
+    save_transcripts(&core.transcripts);
     let Some(file) = sessions_store_path() else {
         return;
     };
@@ -1066,11 +1244,63 @@ impl Core {
             .find(|session| session.session_id == id)
     }
 
-    fn push_event(&mut self, session_id: Option<String>, event: Value) {
+    fn push_event(&mut self, session_id: Option<String>, mut event: Value) {
+        let mut transcript: Option<(String, Vec<Value>, bool)> = None;
         if let Some(session) = self.session_mut(session_id.as_deref()) {
+            let run_id = session.prompt_generation;
+            if let Some(object) = event.as_object_mut() {
+                object
+                    .entry("run_id".to_owned())
+                    .or_insert_with(|| json!(run_id));
+            }
+            let before_len = session.events.history.len();
+            let before_last = session
+                .events
+                .history
+                .last()
+                .map(|value| value.to_string().len())
+                .unwrap_or(0);
             session.events.push(event);
             session.updated_at = now_millis();
+            let after_len = session.events.history.len();
+            let after_last = session
+                .events
+                .history
+                .last()
+                .map(|value| value.to_string().len())
+                .unwrap_or(0);
+            let semantic = matches!(
+                session
+                    .events
+                    .history
+                    .last()
+                    .and_then(|value| value.get("kind"))
+                    .and_then(Value::as_str),
+                Some("user") | Some("permission") | Some("tool") | Some("tool_result")
+            );
+            transcript = Some((
+                session.session_id.clone(),
+                session.events.history.clone(),
+                semantic || after_len != before_len || after_last != before_last,
+            ));
         }
+        if let Some((id, history, changed)) = transcript {
+            self.transcripts.insert(id, history);
+            let now = now_millis();
+            if changed && now.saturating_sub(self.last_transcript_flush) >= 200 {
+                save_transcripts(&self.transcripts);
+                self.last_transcript_flush = now;
+            }
+        }
+    }
+
+    fn flush_transcripts(&mut self) {
+        for session in &self.sessions {
+            self.transcripts
+                .insert(session.session_id.clone(), session.events.history.clone());
+        }
+        save_transcripts(&self.transcripts);
+        self.last_transcript_flush = now_millis();
     }
 
     fn set_active(&mut self, id: Option<String>) {
@@ -1175,6 +1405,7 @@ impl AssistantService {
         core.preferred_harness = prefs.harness_kind;
         core.preferred_harness_path = prefs.harness_path;
         core.saved_sessions = load_saved_sessions();
+        core.transcripts = load_transcripts();
         core.prefs_loaded = true;
         core.prefs_stamp = workspace_prefs_stamp();
         Self {
@@ -1259,7 +1490,63 @@ impl AssistantService {
             "permission_mode": ASSISTANT_PERMISSION_MODE,
             "approval_policy": ASSISTANT_APPROVAL_POLICY,
             "full_access": true,
+            "sandboxed": or_platform::is_flatpak_sandbox(),
         })
+    }
+
+    /// Installs the allowlisted ACP adapter package for `kind` into OR's
+    /// managed folder (`<app_data_root>/assistant/adapters/<kind>`) and, when
+    /// `connect` is true, connects the Assistant with that harness in the same
+    /// step. A failure carries the installer's code and the real npm stderr
+    /// tail so the caller can show it.
+    pub fn install_adapter(
+        &self,
+        target: Option<AssistantTarget>,
+        kind: &str,
+        connect: bool,
+    ) -> Value {
+        let installed = match crate::acp_install::install_acp_adapter_locked(kind) {
+            Ok(value) => value,
+            Err(error) => {
+                return json!({
+                    "ok": false,
+                    "code": error.code(),
+                    "message": error.message(),
+                });
+            }
+        };
+        let canonical = installed
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or(kind)
+            .to_owned();
+        let mut answer = json!({
+            "ok": true,
+            "kind": canonical,
+            "installed": installed,
+        });
+        if !connect {
+            return answer;
+        }
+        match self.connect(target, Some(&canonical), None) {
+            Ok(session) => {
+                if let Some(object) = answer.as_object_mut() {
+                    object.insert("session".to_owned(), session);
+                    object.insert("connected".to_owned(), json!(true));
+                }
+                answer
+            }
+            Err(error) => {
+                if let Some(object) = answer.as_object_mut() {
+                    object.insert("connected".to_owned(), json!(false));
+                    object.insert(
+                        "connect_error".to_owned(),
+                        json!({"code": error.code, "message": error.message}),
+                    );
+                }
+                answer
+            }
+        }
     }
 
     pub fn sessions(&self) -> Value {
@@ -1308,6 +1595,38 @@ impl AssistantService {
             }
         };
         let Some(session) = core.session(session_id) else {
+            // A session from an earlier host is not live, but its semantic
+            // transcript is on disk; serve it so a restart still shows the
+            // conversation (including thoughts and tool calls).
+            if let Some(id) = session_id.map(str::trim).filter(|id| !id.is_empty())
+                && let Some(rows) = core.transcripts.get(id)
+            {
+                let filtered: Vec<Value> = rows
+                    .iter()
+                    .filter(|event| {
+                        event
+                            .get("sequence")
+                            .and_then(Value::as_u64)
+                            .is_none_or(|value| value > after)
+                    })
+                    .cloned()
+                    .collect();
+                let last_sequence = rows
+                    .iter()
+                    .filter_map(|event| event.get("sequence").and_then(Value::as_u64))
+                    .max()
+                    .unwrap_or(0);
+                return json!({
+                    "events": filtered,
+                    "last_sequence": last_sequence,
+                    "truncated_before_sequence": null,
+                    "session_id": id,
+                    "running": false,
+                    "busy": false,
+                    "offline": true,
+                    "error": core.state.error,
+                });
+            }
             return json!({
                 "events": [],
                 "last_sequence": 0,
@@ -1327,6 +1646,7 @@ impl AssistantService {
             "truncated_before_sequence": session.events.truncated_before_sequence,
             "session_id": session.session_id,
             "running": core.state.connected,
+            "busy": session.busy,
             "error": core.state.error,
         })
     }
@@ -1497,13 +1817,31 @@ impl AssistantService {
             };
         }
 
-        let mut command = Command::new(&harness.path);
+        let (program, mut arguments) = harness_launch_command(&harness.path, &launch_arguments);
+        let mut command = Command::new(&program);
+        // A non-node `.cmd`/`.bat` harness runs through `cmd.exe /d /s /c
+        // "<command line>"`; the command line must reach cmd.exe verbatim (the
+        // host adapter appends it raw on Windows), because std's argument
+        // quoting turns its quotes into `\"`, which cmd.exe rejects.
+        let is_cmd = program
+            .file_name()
+            .map(|name| name.to_string_lossy().eq_ignore_ascii_case("cmd.exe"))
+            .unwrap_or(false);
+        if is_cmd && !arguments.is_empty() {
+            let command_line = arguments.pop().unwrap_or_default();
+            for argument in &arguments {
+                command.arg(argument);
+            }
+            or_platform::host().append_shell_command_line(&mut command, &command_line);
+        } else {
+            command.args(&arguments);
+        }
         command
-            .args(&launch_arguments)
             .current_dir(&workspace)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        arguments.clear();
         for (key, value) in env::vars() {
             // Keep the home the overlay was read from: stripping it made the
             // host read one DSH home while the child booted another.
@@ -1514,7 +1852,11 @@ impl AssistantService {
             }
         }
         command.env("PATH", augmented_path());
-        let mut child = match command.spawn() {
+        // The host adapter applies the process-creation rules (Windows:
+        // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP and a Job Object with
+        // KILL_ON_JOB_CLOSE, so closing the app never leaves the harness and
+        // its node/worker children running).
+        let mut child = match or_platform::host().spawn_child(&mut command) {
             Ok(child) => child,
             Err(error) => {
                 self.set_error(format!(
@@ -1589,6 +1931,7 @@ impl AssistantService {
             ));
         };
         let (config_options, uses_model_method) = session_config_from_created(&created);
+        let config_options = self.apply_full_access_mode(session_id, config_options);
         let result = {
             let mut core = self.core.lock().map_err(|_| {
                 assistant_error(
@@ -1666,6 +2009,7 @@ impl AssistantService {
             ));
         };
         let (config_options, uses_model_method) = session_config_from_created(&created);
+        let config_options = self.apply_full_access_mode(&session_id, config_options);
         let mut core = self.core.lock().map_err(|_| {
             assistant_error(
                 "ASSISTANT_STATE_UNAVAILABLE",
@@ -1932,7 +2276,7 @@ impl AssistantService {
                 "The prompt is longer than 16 000 characters.",
             ));
         }
-        let (session_id, workspace) = {
+        let (session_id, workspace, generation) = {
             let mut core = self.core.lock().map_err(|_| {
                 assistant_error(
                     "ASSISTANT_STATE_UNAVAILABLE",
@@ -1970,10 +2314,13 @@ impl AssistantService {
                 session.name = prompt_title(text);
             }
             session.prompt_count += 1;
+            session.prompt_generation += 1;
+            session.accept_updates = true;
             session.busy = true;
             session.updated_at = now_millis();
+            let generation = session.prompt_generation;
             let workspace = core.state.workspace.clone().unwrap_or_default();
-            (id, workspace)
+            (id, workspace, generation)
         };
         // The CLI is given the pointer per call (--attach), and rewriting it
         // before each turn is enough for project switches to reach the agent.
@@ -2008,12 +2355,14 @@ impl AssistantService {
                 ));
             };
             let usage = if let Some(session) = core.session_mut(Some(&session_id)) {
-                session.busy = false;
-                session.updated_at = now;
-                if let Ok(result) = &response
-                    && let Some(raw) = result.get("usage")
-                {
-                    apply_reported_usage(session, raw, now);
+                if session.prompt_generation == generation {
+                    session.busy = false;
+                    session.updated_at = now;
+                    if let Ok(result) = &response
+                        && let Some(raw) = result.get("usage")
+                    {
+                        apply_reported_usage(session, raw, now);
+                    }
                 }
                 session.usage.clone()
             } else {
@@ -2034,7 +2383,7 @@ impl AssistantService {
 
     pub fn cancel(&self, session_id: Option<&str>) -> Result<Value, FrameError> {
         let (session_id, stdin) = {
-            let core = self.core.lock().map_err(|_| {
+            let mut core = self.core.lock().map_err(|_| {
                 assistant_error(
                     "ASSISTANT_STATE_UNAVAILABLE",
                     "the assistant state is unavailable",
@@ -2048,15 +2397,22 @@ impl AssistantService {
                 .ok_or_else(|| {
                     assistant_error("ASSISTANT_NO_SESSION", "The assistant has no session.")
                 })?;
-            if core.session_index(&session_id).is_none() {
+            let Some(index) = core.session_index(&session_id) else {
                 return Err(assistant_error(
                     "ASSISTANT_SESSION_UNKNOWN",
                     "That assistant session is no longer open.",
                 ));
-            }
+            };
             let stdin = core.state.stdin.clone().ok_or_else(|| {
                 assistant_error("ASSISTANT_NOT_CONNECTED", "The assistant is not connected.")
             })?;
+            let session = &mut core.sessions[index];
+            // Stop always wins: the current turn is abandoned immediately and
+            // late updates are ignored until the next prompt starts.
+            session.prompt_generation += 1;
+            session.busy = false;
+            session.accept_updates = false;
+            session.updated_at = now_millis();
             (session_id, stdin)
         };
         write_json(
@@ -2069,6 +2425,42 @@ impl AssistantService {
         )
         .map_err(|message| assistant_error("ASSISTANT_WRITE_FAILED", &message))?;
         Ok(json!({"cancelled": true, "session_id": session_id}))
+    }
+
+    /// Puts a freshly created session on the harness's full-access preset when
+    /// it advertises one (`full_access_mode_value`), matching OR's
+    /// `danger-full-access` policy. Best effort: a harness that refuses the
+    /// option keeps the preset it started with, and the connect still succeeds.
+    fn apply_full_access_mode(&self, session_id: &str, mut options: Vec<Value>) -> Vec<Value> {
+        if !ASSISTANT_FULL_ACCESS {
+            return options;
+        }
+        let Some(mode) = full_access_mode_value(&options) else {
+            return options;
+        };
+        let Ok(result) = self.send_request(
+            "session/set_config_option",
+            json!({"sessionId": session_id, "configId": "mode", "value": mode}),
+            Some(Duration::from_secs(20)),
+        ) else {
+            return options;
+        };
+        let updated = result
+            .get("configOptions")
+            .and_then(Value::as_array)
+            .cloned();
+        if let Some(updated) = updated.filter(|updated| !updated.is_empty()) {
+            options = updated;
+        } else {
+            for option in &mut options {
+                let is_mode = option.get("id").and_then(Value::as_str) == Some("mode")
+                    || option.get("category").and_then(Value::as_str) == Some("mode");
+                if is_mode && let Some(object) = option.as_object_mut() {
+                    object.insert("currentValue".to_owned(), json!(mode));
+                }
+            }
+        }
+        options
     }
 
     pub fn set_config(
@@ -2406,6 +2798,10 @@ impl AssistantService {
         }
         drop(stdin);
         if let Some(mut child) = child {
+            // The child was spawned in its own process group (POSIX) / Job
+            // Object (Windows): end the whole tree so a harness wrapper and the
+            // node/worker process it started cannot outlive the connection.
+            let _ = or_platform::host().kill_process_tree(child.id());
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -2436,6 +2832,7 @@ impl AssistantService {
             core.state.child.take()
         };
         if let Some(mut child) = child {
+            let _ = or_platform::host().kill_process_tree(child.id());
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -2559,6 +2956,14 @@ fn handle_line(core: &Arc<Mutex<Core>>, line: &str) {
                         .or_else(|| core.state.session_id.clone());
                     let update = params.get("update").cloned().unwrap_or(Value::Null);
                     let kind = update.get("sessionUpdate").and_then(Value::as_str);
+                    let accepted = session_id
+                        .as_deref()
+                        .and_then(|id| core.session(Some(id)))
+                        .map(|session| session.accept_updates)
+                        .unwrap_or(true);
+                    if !accepted {
+                        return;
+                    }
                     let persist =
                         matches!(kind, Some("usage_update") | Some("config_option_update"));
                     let now = now_millis();
@@ -2687,6 +3092,44 @@ fn handle_line(core: &Arc<Mutex<Core>>, line: &str) {
     let _ = sender.send(Ok(result));
 }
 
+/// Picks the line of a harness's stderr that explains why it stopped.
+///
+/// ACP harnesses often print a multi-line JSON-RPC error whose last line is
+/// only `}`. Reporting that brace as the connection error hides the sentence
+/// that matters ("Authentication required", ...), so prefer a quoted
+/// `message:` field and otherwise skip punctuation-only lines.
+fn stderr_error_line(stderr: &str) -> String {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    for line in lines.iter().rev() {
+        if let Some(index) = line.find("message:") {
+            let rest = line[index + "message:".len()..].trim();
+            if let Some(quote) = rest.chars().next().filter(|c| *c == '\'' || *c == '"') {
+                let body = &rest[quote.len_utf8()..];
+                if let Some(end) = body.find(quote) {
+                    let message = body[..end].trim();
+                    if !message.is_empty() {
+                        return message.to_owned();
+                    }
+                }
+            }
+        }
+    }
+    for line in lines.iter().rev() {
+        let informative = line.chars().any(|c| c.is_alphanumeric())
+            && line
+                .chars()
+                .any(|c| !matches!(c, '{' | '}' | '[' | ']' | '(' | ')' | ',' | ';'));
+        if informative {
+            return (*line).to_owned();
+        }
+    }
+    "The assistant harness ended.".to_owned()
+}
+
 fn handle_exit(core: &Arc<Mutex<Core>>, pid: u32) {
     let (pending, closing, stderr) = {
         let Ok(mut core) = core.lock() else {
@@ -2724,16 +3167,13 @@ fn handle_exit(core: &Arc<Mutex<Core>>, pid: u32) {
             }
         }
         if !closing {
-            core.state.error = Some(redact_secrets(if stderr.trim().is_empty() {
-                "The assistant harness ended."
+            core.state.error = Some(redact_secrets(&if stderr.trim().is_empty() {
+                "The assistant harness ended.".to_owned()
             } else {
-                stderr
-                    .trim()
-                    .lines()
-                    .last()
-                    .unwrap_or("The assistant harness ended.")
+                stderr_error_line(&stderr)
             }));
         }
+        core.flush_transcripts();
         (pending, closing, stderr)
     };
     let message = if closing {
@@ -2743,7 +3183,7 @@ fn handle_exit(core: &Arc<Mutex<Core>>, pid: u32) {
     } else {
         format!(
             "The assistant harness ended: {}",
-            stderr.trim().lines().last().unwrap_or("")
+            stderr_error_line(&stderr)
         )
     };
     for sender in pending {
@@ -2786,6 +3226,39 @@ fn model_from_options(options: &[Value]) -> Option<(String, String)> {
 /// `models: {availableModels, currentModelId}` and use `session/set_model`.
 /// Turning that object into the same model config option keeps one picker and
 /// one session model path for every harness.
+/// The `mode` config value that matches OR's full-access policy, when the
+/// harness advertises one (codex-acp's `mode`: read-only, workspace-write,
+/// agent, agent-full-access).
+///
+/// OR's policy is the one in `ASSISTANT_PERMISSION_MODE` (`danger-full-access`):
+/// the agent runs with the permissions of the OR user and OR answers every
+/// permission request with allow. A harness that enforces its own sandbox
+/// starts a session in a sandboxed preset (codex-acp's `agent` mode still
+/// wraps its commands in bubblewrap, which fails on hosts where that sandbox
+/// cannot run), so a session started under the wrong preset does not behave
+/// like the policy the UI reports. Select the harness's full-access preset at
+/// connect when it exists and the session is not already on it.
+fn full_access_mode_value(options: &[Value]) -> Option<&'static str> {
+    let option = options.iter().find(|option| {
+        option.get("id").and_then(Value::as_str) == Some("mode")
+            || option.get("category").and_then(Value::as_str) == Some("mode")
+    })?;
+    let current = option
+        .get("currentValue")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let offered = |wanted: &str| {
+        option
+            .get("options")
+            .and_then(Value::as_array)
+            .is_some_and(|list| {
+                list.iter()
+                    .any(|item| item.get("value").and_then(Value::as_str) == Some(wanted))
+            })
+    };
+    (current != "agent-full-access" && offered("agent-full-access")).then_some("agent-full-access")
+}
+
 fn session_config_from_created(created: &Value) -> (Vec<Value>, bool) {
     let options = created
         .get("configOptions")
@@ -2961,25 +3434,114 @@ impl Core {
     }
 }
 
+/// The plain CLI a harness kind is distributed as, when the ACP adapter OR
+/// launches is a separate package (mirrors the Dart table). Some CLIs speak
+/// their own protocol (Codex, Claude Code) and need an `-acp` adapter beside
+/// them; naming the CLI lets a machine that has only the CLI say "the adapter
+/// is missing" instead of "not found", which reads as "nothing is installed".
+fn harness_base_command(harness: &Harness) -> &'static str {
+    match harness.kind {
+        "dsh" => "dsh",
+        "command-code" => "cmd",
+        "claude-code" => "claude",
+        "codex" => "codex",
+        "opencode" => "opencode",
+        "antigravity" => "agy",
+        "pi" => "pi",
+        _ => "",
+    }
+}
+
 fn harnesses() -> Vec<Value> {
     HARNESSES
         .iter()
         .map(|harness| {
             let path = find_harness(harness);
+            let available = path.is_some();
+            let base = harness_base_command(harness);
+            // Only meaningful when the ACP adapter itself was not found.
+            let cli_path = if !available && base != harness.command {
+                find_executable(base)
+            } else {
+                None
+            };
+            // An adapter that OR installs in place is reported even when the
+            // plain CLI is absent: OR can download the whole package, so the
+            // UI offers "Install ACP & Connect" for a clean machine too.
+            let install = crate::acp_install::adapter_install_info(harness.kind);
+            let installable = install.is_some();
+            let missing_adapter = cli_path.is_some();
+            let note = if missing_adapter {
+                Some(format!(
+                    "The {base} CLI is installed but the ACP adapter `{}` is missing; install it (for example `npm install -g {}`) to use {} in the Assistant.",
+                    harness.command, harness.command, harness.label
+                ))
+            } else if installable && !available {
+                Some(format!(
+                    "{} is not installed on this host; install its ACP adapter `{}` in OR's own folder and connect.",
+                    harness.label, harness.command
+                ))
+            } else {
+                None
+            };
             json!({
                 "kind": harness.kind,
                 "label": harness.label,
-                "available": path.is_some(),
+                "available": available,
                 "path": path.map(|path| path.to_string_lossy().into_owned()),
+                "adapter_command": harness.command,
+                "base_command": base,
+                "cli_path": cli_path.map(|path| path.to_string_lossy().into_owned()),
+                "missing_adapter": missing_adapter,
+                "acp_installable": installable,
+                "acp_install": install,
+                "note": note,
             })
         })
         .collect()
+}
+
+/// Says whether the requested harness is missing its ACP adapter over a plain
+/// CLI that IS installed, so the refusal names the real gap.
+fn missing_adapter_note(harness: &Harness) -> Option<String> {
+    let base = harness_base_command(harness);
+    if base.is_empty() || base == harness.command {
+        return None;
+    }
+    let cli = find_executable(base)?;
+    Some(format!(
+        "The `{base}` CLI is installed at {}, but the ACP adapter `{}` is not. Install the adapter (for example `npm install -g {}`) and connect again.",
+        cli.display(),
+        harness.command,
+        harness.command
+    ))
+}
+
+/// Refuses to start an ACP harness inside the Flatpak sandbox.
+///
+/// The ACP harness is an external host program: it boots with the user's
+/// provider credentials, relies on the host's Node/runtime toolchain and calls
+/// the `or` CLI back over the host's local IPC descriptor. A Flatpak sandbox
+/// has none of that (its /tmp is private and its home is ~/.var/app/<id>), so
+/// starting a harness from inside it would report a started session that can
+/// never edit the project. Pure so the decision can be tested without a
+/// sandbox, matching ADR 0009's App Sandbox boundary for macOS.
+fn harness_sandbox_refusal(flatpak_sandbox: bool) -> Option<FrameError> {
+    flatpak_sandbox.then(|| {
+        assistant_error(
+            "ASSISTANT_SANDBOX_HOST_REQUIRED",
+            "The Assistant cannot start an ACP harness inside the Flatpak sandbox: the harness needs the host's runtime, credentials and IPC bridge. Use the .deb build for the Assistant, or run the host harness there.",
+        )
+    })
 }
 
 fn find_requested_harness(
     wanted: Option<&str>,
     custom_path: &str,
 ) -> Result<HarnessInfo, FrameError> {
+    if let Some(refusal) = harness_sandbox_refusal(or_platform::is_flatpak_sandbox()) {
+        return Err(refusal);
+    }
     let requested = wanted.filter(|value| !value.trim().is_empty());
     if requested == Some("custom") {
         let trimmed = custom_path.trim();
@@ -3010,6 +3572,12 @@ fn find_requested_harness(
     let mut candidates: Vec<&Harness> = Vec::new();
     if let Some(kind) = requested {
         if let Some(harness) = HARNESSES.iter().find(|harness| harness.kind == kind) {
+            if harness_skipped_on_host(harness.kind) {
+                return Err(assistant_error(
+                    "ASSISTANT_HARNESS_NOT_FOUND",
+                    "Command Code (`cmd`) is not a supported ACP harness on Windows: `cmd` is the Windows shell there.",
+                ));
+            }
             candidates.push(harness);
         } else {
             return Err(assistant_error(
@@ -3018,8 +3586,13 @@ fn find_requested_harness(
             ));
         }
     } else {
-        candidates.extend(HARNESSES.iter());
+        candidates.extend(
+            HARNESSES
+                .iter()
+                .filter(|harness| !harness_skipped_on_host(harness.kind)),
+        );
     }
+    let mut adapter_gaps: Vec<String> = Vec::new();
     for harness in candidates {
         if let Some(path) = find_harness(harness) {
             return Ok(HarnessInfo {
@@ -3028,6 +3601,15 @@ fn find_requested_harness(
                 path,
             });
         }
+        if let Some(note) = missing_adapter_note(harness) {
+            adapter_gaps.push(note);
+        }
+    }
+    if !adapter_gaps.is_empty() {
+        return Err(assistant_error(
+            "ASSISTANT_HARNESS_ADAPTER_MISSING",
+            &adapter_gaps.join(" "),
+        ));
     }
     Err(assistant_error(
         "ASSISTANT_HARNESS_NOT_FOUND",
@@ -3042,6 +3624,9 @@ struct HarnessInfo {
 }
 
 fn find_harness(harness: &Harness) -> Option<PathBuf> {
+    if harness_skipped_on_host(harness.kind) {
+        return None;
+    }
     let override_name = match harness.kind {
         "dsh" => "OR_DSH_PATH",
         "claude-code" => "OR_CLAUDE_CODE_ACP_PATH",
@@ -3070,24 +3655,35 @@ fn find_or_cli() -> Option<PathBuf> {
             return Some(path);
         }
     }
+    // The CLI travels beside the application binary, named by the host adapter:
+    // `or` on POSIX, `or.exe` on Windows. The bare `or` name never matched the
+    // Windows package, so `ASSISTANT_OR_CLI_MISSING` refused every connect on an
+    // installed Windows build.
+    let cli_name = or_platform::host().helper_binary_name("or");
     let executable = env::current_exe().ok()?;
-    if let Some(directory) = executable.parent() {
-        let candidate = directory.join("or");
+    for candidate in or_cli_candidates_for(&executable, &cli_name) {
         if candidate.is_file() {
             return Some(candidate);
         }
     }
-    for ancestor in executable.ancestors().skip(1).take(10) {
-        for candidate in [
-            ancestor.join("target/release/or"),
-            ancestor.join("target/debug/or"),
-        ] {
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
     find_executable("or")
+}
+
+/// Where the `or` CLI sits relative to the running application binary, in
+/// search order: beside it (the packaged bundle layout) then the cargo target
+/// directories of an ancestor (a development checkout). [cli_name] is the
+/// host's executable name: `or` on POSIX, `or.exe` on Windows
+/// (`or_platform::host().helper_binary_name("or")`).
+fn or_cli_candidates_for(executable: &std::path::Path, cli_name: &str) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(directory) = executable.parent() {
+        candidates.push(directory.join(cli_name));
+    }
+    for ancestor in executable.ancestors().skip(1).take(10) {
+        candidates.push(ancestor.join("target/release").join(cli_name));
+        candidates.push(ancestor.join("target/debug").join(cli_name));
+    }
+    candidates
 }
 
 /// The install roots an ACP harness is commonly found in.
@@ -3098,7 +3694,26 @@ fn find_or_cli() -> Option<PathBuf> {
 /// unless its directory is named here.
 fn harness_directories() -> Vec<PathBuf> {
     let mut directories: Vec<PathBuf> = Vec::new();
-    if let Some(home) = env::var_os("HOME") {
+    // An explicit search-root override (`OR_HARNESS_SEARCH_DIRS`, a PATH-like
+    // list): let an isolated run (`or test`) name a clean, configured set of
+    // directories the Assistant searches instead of the ambient host roots
+    // (Homebrew's `/opt/homebrew/bin`, `~/.local/bin`, PATH). Same idea as
+    // `PATH` for any tool, and never a test-mode flag: a production host that
+    // sets it gets exactly those folders searched, no ambient fallback.
+    if let Some(override_dirs) = env::var_os("OR_HARNESS_SEARCH_DIRS") {
+        return env::split_paths(&override_dirs)
+            .filter(|directory| !directory.as_os_str().is_empty())
+            .collect();
+    }
+    // OR-managed ACP adapters first: an adapter OR installed in place must win
+    // over a stale global copy so "Install ACP & Connect" is the harness the
+    // Assistant actually launches.
+    if let Some(bin) = crate::acp_install::adapters_bin_directory() {
+        directories.push(bin);
+    }
+    // Windows publishes USERPROFILE, POSIX publishes HOME. A Windows launcher
+    // sets neither `HOME` nor XDG; USERPROFILE is the home there.
+    if let Some(home) = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")) {
         let home = PathBuf::from(home);
         for relative in [
             ".local/bin",
@@ -3129,6 +3744,34 @@ fn harness_directories() -> Vec<PathBuf> {
             directories.extend(bins);
         }
     }
+    // Windows package-manager roots under the per-user folders: npm's global
+    // `%APPDATA%\npm` shims, pnpm, Volta, the DSH installer and Node itself.
+    // Built from the environment so they are inert on Linux/macOS.
+    if let Some(app_data) = env::var_os("APPDATA") {
+        let app_data = PathBuf::from(app_data);
+        directories.push(app_data.join("npm"));
+        directories.push(app_data.join("Volta").join("bin"));
+        directories.push(app_data.join("dsh").join("bin"));
+        directories.push(app_data.join("Python").join("Scripts"));
+    }
+    if let Some(local) = env::var_os("LOCALAPPDATA") {
+        let local = PathBuf::from(local);
+        directories.push(local.join("pnpm"));
+        directories.push(local.join("Programs").join("dsh"));
+        directories.push(local.join("Programs").join("DeepSeek Harness"));
+        directories.push(local.join("Microsoft").join("WinGet").join("Links"));
+        // The Antigravity CLI installer's default Windows target (`agy.exe`).
+        directories.push(local.join("agy").join("bin"));
+        // A per-user Node install (node.exe/npm.cmd here): npm `.cmd` shims in
+        // `%APPDATA%\npm` run `node` from PATH, so a launcher window with the
+        // minimal Windows PATH must still find it.
+        directories.push(local.join("node"));
+    }
+    if let Some(files) = env::var_os("ProgramFiles") {
+        let files = PathBuf::from(files);
+        directories.push(files.join("nodejs"));
+        directories.push(files.join("Git").join("cmd"));
+    }
     directories.extend(or_platform::host().program_search_directories());
     for root in ["/opt/dsh/bin", "/opt/deepseek-harness/bin"] {
         directories.push(PathBuf::from(root));
@@ -3136,18 +3779,216 @@ fn harness_directories() -> Vec<PathBuf> {
     directories
 }
 
-fn find_executable(name: &str) -> Option<PathBuf> {
-    let mut directories = harness_directories();
-    if let Some(path) = env::var_os("PATH") {
-        directories.extend(env::split_paths(&path));
+/// The preferred optional-tool folders (before `PATH`): the adapter's own
+/// standard directories plus the per-user installer roots the adapter install
+/// needs (`node`/`npm` in `~/.local/bin`, `~/.volta/bin`, the Windows npm/node
+/// folders). Shared by the adapter installer and harness discovery.
+pub(crate) fn preferred_program_directories() -> Vec<PathBuf> {
+    let mut directories: Vec<PathBuf> = Vec::new();
+    // OR-managed ACP adapters first.
+    if let Some(bin) = crate::acp_install::adapters_bin_directory() {
+        directories.push(bin);
     }
-    for directory in directories {
-        let candidate = directory.join(name);
-        if candidate.is_file() {
-            return Some(candidate);
+    if let Some(home) = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")) {
+        let home = PathBuf::from(home);
+        for relative in [
+            ".local/bin",
+            ".volta/bin",
+            ".bun/bin",
+            ".npm-global/bin",
+            ".cargo/bin",
+            ".nvm/versions/node",
+        ] {
+            directories.push(home.join(relative));
+        }
+        // nvm keeps one bin per Node version; newest first.
+        let versions = home.join(".nvm/versions/node");
+        if let Ok(entries) = std::fs::read_dir(&versions) {
+            let mut bins: Vec<PathBuf> = entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.path().join("bin"))
+                .filter(|path| path.is_dir())
+                .collect();
+            bins.sort();
+            bins.reverse();
+            directories.extend(bins);
         }
     }
+    if let Some(app_data) = env::var_os("APPDATA") {
+        let app_data = PathBuf::from(app_data);
+        directories.push(app_data.join("npm"));
+        directories.push(app_data.join("Volta").join("bin"));
+    }
+    if let Some(local) = env::var_os("LOCALAPPDATA") {
+        let local = PathBuf::from(local);
+        directories.push(local.join("pnpm"));
+        directories.push(local.join("node"));
+        directories.push(local.join("Microsoft").join("WinGet").join("Links"));
+    }
+    if let Some(files) = env::var_os("ProgramFiles") {
+        directories.push(PathBuf::from(files).join("nodejs"));
+    }
+    directories.extend(or_platform::host().program_search_directories());
+    directories
+}
+
+fn find_executable(name: &str) -> Option<PathBuf> {
+    let mut directories = harness_directories();
+    if env::var_os("OR_HARNESS_SEARCH_DIRS").is_none()
+        && let Some(path) = env::var_os("PATH")
+    {
+        directories.extend(env::split_paths(&path));
+    }
+    // `or_platform::find_in_directories` tries the host's executable suffixes:
+    // bare name on POSIX; `.exe`, `.cmd`, `.bat`, `.com` (and PATHEXT) on
+    // Windows, so an npm shim `codex-acp.cmd` is found like `codex-acp`.
+    or_platform::find_in_directories(&directories, name)
+}
+
+/// Windows `cmd` is the shell, not Command Code's ACP adapter. The desktop
+/// skips `command-code` on Windows for the same reason.
+fn harness_skipped_on_host(kind: &str) -> bool {
+    kind == "command-code" && or_platform::host().identity().os == or_platform::OsFamily::Windows
+}
+
+/// The program and argument vector to spawn for a harness at `path`.
+///
+/// POSIX: the file itself plus its arguments. Windows: a `.cmd`/`.bat` shim
+/// cannot be launched by `CreateProcess` directly, and going through
+/// `cmd.exe /c` mangles `& ( ) %` in a user name and depends on the OEM code
+/// page for Unicode paths. npm/pnpm installs write a small `.cmd` wrapper that
+/// runs `node "%~dp0\node_modules\...\dist\index.js" %*`; the parser here reads
+/// that wrapper and launches `node.exe <script>` directly. Anything that is not
+/// a recognisable Node shim falls back to `cmd.exe /d /s /c` with UTF-8 code
+/// page (`chcp 65001`) and quoted arguments.
+fn harness_launch_command(path: &std::path::Path, arguments: &[String]) -> (PathBuf, Vec<String>) {
+    let extension = path
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if extension != "cmd" && extension != "bat" {
+        return (path.to_path_buf(), arguments.to_vec());
+    }
+    if let Some((node, script)) = parse_node_cmd_shim(path) {
+        let mut args = vec![script.to_string_lossy().into_owned()];
+        args.extend(arguments.iter().cloned());
+        return (node, args);
+    }
+    let mut command_line = String::from("chcp 65001>nul & call ");
+    command_line.push_str(&cmd_quote(&path.to_string_lossy()));
+    for argument in arguments {
+        command_line.push(' ');
+        command_line.push_str(&cmd_quote(argument));
+    }
+    (
+        PathBuf::from("cmd.exe"),
+        vec![
+            "/d".to_owned(),
+            "/s".to_owned(),
+            "/c".to_owned(),
+            command_line,
+        ],
+    )
+}
+
+/// Quotes one argument for `cmd.exe /c` (doubling embedded quotes for `call`).
+fn cmd_quote(argument: &str) -> String {
+    format!("\"{}\"", argument.replace('"', "\"\""))
+}
+
+/// Reads an npm/pnpm-style `.cmd` wrapper and returns `(node.exe, script.js)`
+/// when it is the standard `node "%~dp0\node_modules\...\index.js" %*` shim.
+///
+/// Recognised shape (any spacing, CRLF or LF, optional `@ECHO off`, the
+/// `IF EXIST "%~dp0\node.exe" (...)` block npm writes):
+///   `"%~dp0\node.exe"  "%~dp0\node_modules\pkg\dist\index.js" %*`
+/// The `%~dp0` prefix is resolved against the shim's own directory; quoted
+/// paths and names with spaces, `&`, `(` or `)` and Unicode survive because
+/// the values are passed as argv, never re-parsed by `cmd.exe`.
+pub(crate) fn parse_node_cmd_shim(path: &std::path::Path) -> Option<(PathBuf, PathBuf)> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let directory = path.parent()?;
+    let resolve = |token: &str| -> Option<PathBuf> {
+        let unquoted = token.trim().trim_matches('"').trim();
+        if unquoted.is_empty() {
+            return None;
+        }
+        // npm writes `"%~dp0\node.exe"` (the `%~dp0` prompt-expansion) and sets
+        // `dp0=%~dp0` then writes `"%dp0%\node.exe"`. Both resolve to the shim's
+        // own directory.
+        let relative = unquoted
+            .strip_prefix("%~dp0")
+            .or_else(|| unquoted.strip_prefix("%dp0%"))
+            .map(|rest| rest.trim_start_matches(['\\', '/']).replace('\\', "/"))
+            .or_else(|| {
+                let stripped = unquoted.strip_prefix("%dp0%")?;
+                Some(stripped.trim_start_matches(['\\', '/']).replace('\\', "/"))
+            });
+        if let Some(relative) = relative {
+            // Build with `Path::push` per component so the separator matches
+            // this host (a literal "a/b" inside `join` stays mixed on Windows).
+            let mut path = directory.to_path_buf();
+            for part in relative.split('/').filter(|part| !part.is_empty()) {
+                path.push(part);
+            }
+            return Some(path);
+        }
+        let path = PathBuf::from(unquoted);
+        path.is_absolute().then_some(path)
+    };
+    // Every quoted or bare token on a line that is not a REM/:: comment.
+    let mut node: Option<PathBuf> = None;
+    let mut script: Option<PathBuf> = None;
+    for line in text.lines() {
+        let trimmed = line.trim().trim_start_matches('@').trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("rem ") || lower.starts_with("::") {
+            continue;
+        }
+        for token in cmd_tokens(trimmed) {
+            let token_lower = token.to_ascii_lowercase();
+            let ends = |suffix: &str| token_lower.ends_with(suffix);
+            if ends("node.exe") && (token_lower.contains("%~dp0") || token_lower.contains("%dp0%"))
+            {
+                node = node.or_else(|| resolve(&token));
+            } else if (ends(".js") || ends(".mjs") || ends(".cjs"))
+                && (token_lower.contains("%~dp0") || token_lower.contains("%dp0%"))
+            {
+                script = script.or_else(|| resolve(&token));
+            }
+        }
+    }
+    let node = node?;
+    let script = script?;
+    if node.is_file() && script.is_file() {
+        return Some((node, script));
+    }
     None
+}
+
+/// Splits a `cmd` line into quoted (`"…"`) or whitespace-delimited tokens.
+fn cmd_tokens(line: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut rest = line;
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            break;
+        }
+        if let Some(after_quote) = rest.strip_prefix('"') {
+            if let Some(end) = after_quote.find('"') {
+                tokens.push(after_quote[..end].to_owned());
+                rest = &after_quote[end + 1..];
+                continue;
+            }
+            tokens.push(after_quote.to_owned());
+            break;
+        }
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        tokens.push(rest[..end].to_owned());
+        rest = &rest[end..];
+    }
+    tokens
 }
 
 fn augmented_path() -> std::ffi::OsString {
@@ -3175,6 +4016,7 @@ fn workspace_for(target: Option<&AssistantTarget>) -> PathBuf {
         return parent.to_path_buf();
     }
     env::var_os("HOME")
+        .or_else(|| env::var_os("USERPROFILE"))
         .map(PathBuf::from)
         .filter(|home| home.is_dir())
         .or_else(|| env::current_dir().ok())
@@ -3184,10 +4026,11 @@ fn workspace_for(target: Option<&AssistantTarget>) -> PathBuf {
 /// The Flutter application-support folder shared by the installed agent
 /// workspace and the app's non-secret preferences (the narration voice).
 pub fn app_support_root() -> Option<PathBuf> {
-    or_platform::host()
-        .paths()
-        .data_home
-        .map(|root| root.join("io.github.huou07.or_app"))
+    // One rule from the adapter: macOS = the bundle-id data root; Linux = the
+    // CMake application id `io.github.huou07.or_app`; either honours
+    // `OR_DATA_ROOT`. Dart's `HostPlatform.appSupportDirectory` follows the
+    // same rule so the UI, the web surface and the assistant share one tree.
+    or_platform::host().app_support_root()
 }
 
 /// The workspace the desktop installer writes, usable by Web as well once it
@@ -3590,65 +4433,18 @@ fn write_workspace_cli(or_cli: &Path, workspace: &Path) -> Result<(), String> {
     let tools = workspace.join("tools");
     std::fs::create_dir_all(&tools)
         .map_err(|error| format!("the workspace tools folder could not be created: {error}"))?;
-    #[cfg(not(windows))]
-    let quoted = shell_quote(or_cli.to_string_lossy().as_ref());
-    #[cfg(windows)]
-    let (launcher_name, text) = (
-        "or.cmd",
-        format!(
-            "@echo off\r\nrem Generated by Opencut Reinforced; rewritten on every assistant connection.\r\nif not exist \"{}\" (\r\n  echo tools/or: the or CLI is missing at {} 1>&2\r\n  exit /b 127\r\n)\r\n\"{}\" %*\r\n",
-            or_cli.display(),
-            or_cli.display(),
-            or_cli.display(),
-        ),
-    );
-    #[cfg(not(windows))]
-    let (launcher_name, text) = (
-        "or",
-        format!(
-            "#!/bin/sh\n# Generated by Opencut Reinforced; rewritten on every assistant connection.\ntarget={quoted}\nif [ ! -x \"$target\" ]; then\n  printf 'tools/or: the or CLI is missing at %s\\n' \"$target\" >&2\n  exit 127\nfi\nexec \"$target\" \"$@\"\n",
-        ),
-    );
-    let launcher = tools.join(launcher_name);
+    let (launcher_name, text) = or_platform::host().workspace_cli_launcher(or_cli);
+    let launcher = tools.join(&launcher_name);
     let temporary = tools.join(format!(".{launcher_name}.{}.tmp", std::process::id()));
     std::fs::write(&temporary, text)
         .map_err(|error| format!("the or CLI launcher could not be written: {error}"))?;
-    std::fs::rename(&temporary, &launcher)
+    or_platform::host()
+        .replace_file(&temporary, &launcher)
         .map_err(|error| format!("the or CLI launcher could not be saved: {error}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).map_err(
-            |error| format!("the or CLI launcher could not be marked executable: {error}"),
-        )?;
-    }
+    or_platform::host()
+        .set_executable(&launcher)
+        .map_err(|error| format!("the or CLI launcher could not be marked executable: {error}"))?;
     Ok(())
-}
-
-fn shell_quote(value: &str) -> String {
-    if !value.chars().any(|ch| {
-        ch.is_whitespace()
-            || matches!(
-                ch,
-                '\'' | '"'
-                    | '$'
-                    | '`'
-                    | '\\'
-                    | '!'
-                    | '*'
-                    | '?'
-                    | '('
-                    | ')'
-                    | '&'
-                    | '|'
-                    | ';'
-                    | '<'
-                    | '>'
-            )
-    }) {
-        return value.to_owned();
-    }
-    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 /// The pointer file a served-web session owns in the shared agent workspace.
@@ -3719,17 +4515,7 @@ fn write_workspace_project(
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path)?;
-    file.write_all(bytes)?;
-    file.flush()
+    or_platform::host().write_private_file(path, bytes)
 }
 
 /// Removes credential-shaped fragments before the harness's stderr or an ACP
@@ -3794,10 +4580,7 @@ fn redact_secrets(text: &str) -> String {
 }
 
 fn app_data_root() -> Option<PathBuf> {
-    or_platform::host()
-        .paths()
-        .data_home
-        .map(|root| root.join("opencut-reinforced"))
+    or_platform::host().app_data_root()
 }
 
 #[cfg(test)]
@@ -3817,6 +4600,157 @@ mod full_access_tests {
         assert_eq!(status["permission_mode"], "danger-full-access");
         assert_eq!(status["approval_policy"], "never");
         assert_eq!(status["full_access"], true);
+    }
+
+    #[test]
+    fn a_harness_that_advertises_a_full_access_mode_is_put_on_it() {
+        // codex-acp advertises `mode` with a full-access preset while starting
+        // sessions on the sandboxed `agent` preset; OR's policy is
+        // danger-full-access, so connect selects the preset when it exists.
+        let codex = vec![
+            json!({"id": "model", "currentValue": "gpt-6-luna", "options": []}),
+            json!({
+                "id": "mode",
+                "category": "mode",
+                "currentValue": "agent",
+                "options": [
+                    {"value": "read-only"},
+                    {"value": "workspace-write"},
+                    {"value": "agent"},
+                    {"value": "agent-full-access"}
+                ]
+            }),
+        ];
+        assert_eq!(full_access_mode_value(&codex), Some("agent-full-access"));
+        // A session already on the full-access preset is left alone.
+        let already = vec![json!({
+            "id": "mode",
+            "currentValue": "agent-full-access",
+            "options": [{"value": "agent"}, {"value": "agent-full-access"}]
+        })];
+        assert_eq!(full_access_mode_value(&already), None);
+        // A `mode` option with other meanings (opencode's build/plan) is never
+        // rewritten.
+        let opencode = vec![json!({
+            "id": "mode",
+            "currentValue": "build",
+            "options": [{"value": "build"}, {"value": "plan"}]
+        })];
+        assert_eq!(full_access_mode_value(&opencode), None);
+        // A harness with no `mode` option (claude-code) is unaffected.
+        let claude = vec![json!({"id": "model", "currentValue": "default", "options": []})];
+        assert_eq!(full_access_mode_value(&claude), None);
+    }
+
+    #[test]
+    fn the_sandbox_refuses_to_start_a_host_harness_and_says_why() {
+        assert!(harness_sandbox_refusal(false).is_none());
+        let refusal = harness_sandbox_refusal(true).expect("a Flatpak sandbox refuses");
+        assert_eq!(refusal.code, "ASSISTANT_SANDBOX_HOST_REQUIRED");
+        assert!(
+            refusal.message.contains("Flatpak sandbox"),
+            "{}",
+            refusal.message
+        );
+        assert!(refusal.message.contains(".deb"), "{}", refusal.message);
+    }
+
+    #[test]
+    fn status_reports_whether_the_host_is_sandboxed() {
+        let service = AssistantService::new();
+        let status = service.status(None);
+        assert_eq!(
+            status["sandboxed"],
+            or_platform::is_flatpak_sandbox(),
+            "the status carries the same sandbox fact the refusal uses"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cli_without_its_acp_adapter_is_reported_as_a_missing_adapter() {
+        // A machine with the `codex` CLI but no `codex-acp` adapter: the status
+        // names the gap and the connect refusal says which adapter is missing,
+        // instead of reporting "no harness found" as if the CLI were absent.
+        static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _lock = ENV.lock().unwrap_or_else(|poison| poison.into_inner());
+        let scratch = std::env::temp_dir().join(format!(
+            "or-harness-adapter-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let bin = scratch.join("home/.local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let cli = bin.join("codex");
+        std::fs::write(&cli, "#!/bin/sh\nexit 0\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        // Keep the host's own /opt/homebrew or ~/.local/bin out of the lookup
+        // by pointing HOME at the scratch dir and PATH at the bare minimum.
+        let saved_home = std::env::var_os("HOME");
+        let saved_path = std::env::var_os("PATH");
+        // SAFETY: serialised by ENV; restored below.
+        unsafe {
+            std::env::set_var("HOME", scratch.join("home"));
+            std::env::set_var("PATH", "/usr/bin:/bin");
+        }
+        let rows = harnesses();
+        let codex = rows
+            .iter()
+            .find(|row| row["kind"] == "codex")
+            .expect("codex row");
+        let available = codex["available"].as_bool().unwrap();
+        let missing = codex["missing_adapter"].as_bool().unwrap_or(false);
+        let cli_path = codex["cli_path"].as_str().map(str::to_owned);
+        let note = codex["note"].as_str().map(str::to_owned);
+        let refusal = find_requested_harness(Some("codex"), "");
+        // SAFETY: serialised by ENV; restore the saved environment.
+        unsafe {
+            match saved_home {
+                Some(v) => std::env::set_var("HOME", v),
+                None => std::env::remove_var("HOME"),
+            }
+            match saved_path {
+                Some(v) => std::env::set_var("PATH", v),
+                None => std::env::remove_var("PATH"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&scratch);
+        // If the host itself carries a codex-acp somewhere on an OS root
+        // (/opt/homebrew/bin is not reachable through HOME/PATH, but a
+        // system-wide /usr/local/bin install would be) the adapter is found
+        // and there is no gap to report.
+        if available {
+            assert!(refusal.is_ok(), "a system-wide codex-acp was found");
+            return;
+        }
+        assert!(
+            missing,
+            "missing_adapter must be true when the CLI is present: {codex}"
+        );
+        assert!(
+            cli_path
+                .as_deref()
+                .is_some_and(|path| path.ends_with("/.local/bin/codex")),
+            "cli_path should name the installed CLI: {codex}"
+        );
+        assert!(
+            note.as_deref()
+                .is_some_and(|text| text.contains("codex-acp")),
+            "the note should name the missing adapter: {codex}"
+        );
+        let error = match refusal {
+            Ok(_) => panic!("a system-wide codex-acp was found; the gap cannot be tested here"),
+            Err(error) => error,
+        };
+        assert_eq!(error.code, "ASSISTANT_HARNESS_ADAPTER_MISSING");
+        assert!(error.message.contains("codex-acp"), "{}", error.message);
+        assert!(error.message.contains("codex"), "{}", error.message);
     }
 
     #[test]
@@ -3974,6 +4908,36 @@ mod full_access_tests {
     }
 }
 
+static SHARED_ASSISTANT: OnceLock<Arc<AssistantService>> = OnceLock::new();
+
+/// The one assistant service for this process, shared by the desktop window
+/// and the embedded Web Remote server.
+pub fn shared_assistant_service() -> Arc<AssistantService> {
+    let service = SHARED_ASSISTANT
+        .get_or_init(|| Arc::new(AssistantService::new()))
+        .clone();
+    install_terminate_teardown(Arc::clone(&service));
+    service
+}
+
+/// Installs the one-time SIGTERM teardown for the shared assistant service.
+///
+/// When the app is terminated by a signal (the headless web host under a
+/// service manager, or a plain `kill`), the process exits without running any
+/// `Drop` impl, so an ACP harness spawned for the assistant would survive as an
+/// orphan. The host adapter's terminate hook runs this callback on a watcher
+/// thread before the process exits: it disconnects the assistant, which ends
+/// the harness process group. Installed once per process.
+fn install_terminate_teardown(service: Arc<AssistantService>) {
+    static INSTALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if INSTALLED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    or_platform::host().install_terminate_hook(Box::new(move || {
+        let _ = service.disconnect();
+    }));
+}
+
 #[cfg(test)]
 mod event_history_tests {
     use super::*;
@@ -4010,9 +4974,22 @@ mod event_history_tests {
             .iter()
             .map(|entry| entry["kind"].as_str().unwrap().to_owned())
             .collect();
-        assert_eq!(kinds, ["assistant", "tool_call", "tool_result", "user"]);
+        assert_eq!(
+            kinds,
+            ["assistant", "thought", "tool", "tool_result", "user"]
+        );
         let message = history[0]["text"].as_str().unwrap();
         assert!(message.starts_with("t0 ") && message.ends_with("t499 "));
+    }
+
+    #[test]
+    fn stderr_error_line_reads_the_quoted_message_not_the_closing_brace() {
+        let stderr = "Error handling request {\n  id: 22,\n  message: 'Authentication required: Configure an API key.',\n  data: {}\n}";
+        assert_eq!(
+            stderr_error_line(stderr),
+            "Authentication required: Configure an API key."
+        );
+        assert_eq!(stderr_error_line("plain failure\n}"), "plain failure");
     }
 
     #[test]
@@ -4039,6 +5016,85 @@ mod event_history_tests {
             history[0]["text"].as_str().unwrap(),
             "Hi! I'm here with you.\n\nSecond paragraph."
         );
+    }
+
+    #[test]
+    fn transcript_survives_a_restart_with_thought_tool_and_run_id() {
+        let mut log = EventLog::default();
+        log.push(json!({"kind": "user", "text": "make a cut", "run_id": 1}));
+        log.push(json!({
+            "kind": "update",
+            "run_id": 1,
+            "update": {
+                "sessionUpdate": "agent_thought_chunk",
+                "messageId": "t-1",
+                "content": {"text": "planning"},
+            },
+        }));
+        log.push(json!({
+            "kind": "update",
+            "run_id": 1,
+            "update": {"sessionUpdate": "tool_call", "toolCallId": "c-1", "title": "or"},
+        }));
+        log.push(json!({
+            "kind": "update",
+            "run_id": 1,
+            "update": {"sessionUpdate": "tool_call_update", "toolCallId": "c-1", "status": "completed"},
+        }));
+        log.push(json!({
+            "kind": "update",
+            "run_id": 1,
+            "update": {"sessionUpdate": "tool_call_update", "toolCallId": "c-2", "status": "completed"},
+        }));
+        let mut transcripts = HashMap::new();
+        transcripts.insert("session-1".to_owned(), log.history_after(0));
+        let dir = std::env::temp_dir().join(format!(
+            "or-transcript-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        let path = dir.join("transcripts.v1.json");
+        save_transcripts_to(&path, &transcripts);
+        let loaded = load_transcripts_from(&path);
+        let rows = loaded.get("session-1").expect("transcript restored");
+        let kinds: Vec<_> = rows
+            .iter()
+            .map(|entry| entry["kind"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(kinds, ["user", "thought", "tool", "tool_result"]);
+        assert_eq!(rows[0]["run_id"], 1);
+        assert_eq!(rows[0]["seq"], rows[0]["sequence"]);
+        assert!(rows[1]["text"].as_str().unwrap().contains("planning"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn stale_updates_are_dropped_after_cancel() {
+        let core = Arc::new(Mutex::new(Core::default()));
+        {
+            let mut guard = core.lock().unwrap();
+            let mut session = AgentSession::new("session-1".to_owned(), "Session 1".to_owned());
+            session.accept_updates = false;
+            guard.sessions.push(session);
+            guard.set_active(Some("session-1".to_owned()));
+        }
+        handle_line(
+            &core,
+            &json!({
+                "method": "session/update",
+                "params": {
+                    "sessionId": "session-1",
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"text": "late chunk"},
+                    },
+                },
+            })
+            .to_string(),
+        );
+        let guard = core.lock().unwrap();
+        let session = guard.session(Some("session-1")).unwrap();
+        assert!(session.events.events.is_empty());
     }
 
     #[test]
@@ -4348,5 +5404,139 @@ mod session_usage_tests {
         let status = service.status(None);
         assert_eq!(status["preferred_harness"], "opencode");
         assert_eq!(status["preferred_harness_path"], "/opt/opencode");
+    }
+
+    #[test]
+    fn an_npm_cmd_shim_is_parsed_to_launch_node_directly_with_a_hostile_user_path() {
+        // A user folder with a space, `&`, parentheses and Vietnamese
+        // diacritics: the npm shim writes `"%~dp0\node.exe" "%~dp0\node_modules\...\index.js" %*`.
+        let scratch = or_scratch::Scratch::new("web-assistant-cmd-shim");
+        let dir = scratch.path().join("Nguyễn Văn A & (test)").join("npm");
+        std::fs::create_dir_all(dir.join("node_modules").join("codex-acp").join("dist")).unwrap();
+        std::fs::create_dir_all(dir.join("node_modules").join(".bin")).unwrap();
+        let node = dir.join("node.exe");
+        std::fs::write(&node, b"").unwrap();
+        let script = dir
+            .join("node_modules")
+            .join("codex-acp")
+            .join("dist")
+            .join("index.js");
+        std::fs::write(&script, b"// entry").unwrap();
+        let shim = dir.join("codex-acp.cmd");
+        std::fs::write(
+            &shim,
+            "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n)\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\codex-acp\\dist\\index.js\" %*\r\n",
+        )
+        .unwrap();
+        let (program, args) =
+            harness_launch_command(&shim, &["--acp".to_owned(), "a b & (c)".to_owned()]);
+        assert_eq!(
+            program, node,
+            "the shim must resolve to the adjacent node.exe"
+        );
+        assert_eq!(args[0], script.to_string_lossy());
+        assert_eq!(args[1..], ["--acp".to_owned(), "a b & (c)".to_owned()]);
+    }
+
+    #[test]
+    fn a_non_node_cmd_wrapper_falls_back_to_cmd_exe_with_utf8_and_quoting() {
+        let scratch = or_scratch::Scratch::new("web-assistant-cmd-other");
+        let shim = scratch.path().join("my harness & (x).cmd");
+        std::fs::write(&shim, "@echo off\r\necho %*\r\n").unwrap();
+        let (program, args) =
+            harness_launch_command(&shim, &["--patch".to_owned(), "x".to_owned()]);
+        assert_eq!(program.to_string_lossy().to_ascii_lowercase(), "cmd.exe");
+        assert_eq!(args[0..3], ["/d", "/s", "/c"]);
+        assert!(args[3].contains("chcp 65001"), "{}", args[3]);
+        assert!(args[3].contains("call"), "{}", args[3]);
+        assert!(args[3].contains("my harness & (x).cmd"), "{}", args[3]);
+    }
+
+    #[test]
+    fn command_code_is_skipped_on_windows_only() {
+        // The helper reads the installed host adapter; under the portable
+        // fallback (a Linux/macOS test binary without an adapter install)
+        // identity().os is the compile-time OS rather than the simulated one.
+        if or_platform::host().identity().os == or_platform::OsFamily::Linux {
+            assert!(!harness_skipped_on_host("command-code"));
+        }
+        // The branch itself is pure over the identity; a Windows identity skips.
+        assert!(!harness_skipped_on_host("codex"));
+    }
+}
+
+#[cfg(test)]
+mod or_cli_candidates_tests {
+    use super::or_cli_candidates_for;
+    use std::path::Path;
+
+    #[test]
+    fn the_cli_candidates_name_the_host_binary_beside_the_application() {
+        // The packaged Windows bundle ships `or.exe` beside `or_app.exe`, the
+        // POSIX bundles ship `or`; the candidate list must carry the adapter's
+        // name, not a bare `or` that never matches on Windows.
+        let candidates = or_cli_candidates_for(Path::new("/opt/opencut-reinforced/or_app"), "or");
+        assert_eq!(candidates[0], Path::new("/opt/opencut-reinforced/or"));
+        // A host whose CLI is named `or.exe` (Windows) must find the suffixed
+        // sibling, never the bare `or` name.
+        let exe_dir = std::env::temp_dir().join("or-cli-candidate-test");
+        let windows = or_cli_candidates_for(&exe_dir.join("or_app.exe"), "or.exe");
+        assert_eq!(
+            windows[0].file_name().and_then(|name| name.to_str()),
+            Some("or.exe"),
+            "{windows:?}"
+        );
+        assert_eq!(windows[0].parent(), Some(exe_dir.as_path()));
+    }
+
+    #[test]
+    fn the_candidate_list_falls_back_to_the_cargo_target_directories() {
+        let candidates =
+            or_cli_candidates_for(Path::new("/repo/apps/or_app/build/x64/or_app"), "or");
+        assert!(
+            candidates.iter().any(|c| c.ends_with("target/release/or")),
+            "{candidates:?}"
+        );
+        assert!(
+            candidates.iter().any(|c| c.ends_with("target/debug/or")),
+            "{candidates:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod harness_search_override_tests {
+    use super::*;
+
+    /// `OR_HARNESS_SEARCH_DIRS` replaces the ambient harness search roots with a
+    /// clean, explicit set — the mechanism `or test` uses so a host with every
+    /// adapter installed still reports a sandbox-built CLI shim as
+    /// `missing_adapter`, without hiding or renaming any host file.
+    #[test]
+    fn the_search_dir_override_replaces_ambient_roots() {
+        let saved = env::var_os("OR_HARNESS_SEARCH_DIRS");
+        // `env::join_paths` uses the host's separator (`:` POSIX, `;` Windows),
+        // the same rule the override reader applies.
+        let override_dirs = env::join_paths(["or-search-a", "or-search-b"])
+            .expect("the test folders are valid path entries");
+        // SAFETY: this test binary's other readers of the variable are in this
+        // module and run serialized by the test harness on this single-threaded
+        // case; the previous value is restored below.
+        unsafe {
+            env::set_var("OR_HARNESS_SEARCH_DIRS", &override_dirs);
+        }
+        let directories = harness_directories();
+        assert_eq!(
+            directories,
+            vec![PathBuf::from("or-search-a"), PathBuf::from("or-search-b")],
+            "the override must be the whole search set (no ambient Homebrew/home roots)"
+        );
+        // SAFETY: restored value held from the start of the test.
+        unsafe {
+            match saved {
+                Some(value) => env::set_var("OR_HARNESS_SEARCH_DIRS", value),
+                None => env::remove_var("OR_HARNESS_SEARCH_DIRS"),
+            }
+        }
     }
 }

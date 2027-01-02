@@ -7,10 +7,16 @@
 # MSVC x64 environment already imported, and it expects:
 #
 #   OR_BUILD_ROOT          scratch directory (CI: $RUNNER_TEMP)
-#   FFMPEG_CODEC_PREFIX    the libvpx/libopus install built by
+#   FFMPEG_CODEC_PREFIX    the libvpx/libopus/nv-codec-headers install built by
 #                          scripts/build_desktop_export_codecs.sh windows
 #   OR_ZLIB_PREFIX         the static zlib install built by
 #                          scripts/build_windows_zlib.ps1
+#   OR_VPL_PREFIX          the static oneVPL install (lib/vpl.lib, vpl.pc,
+#                          include/vpl) built by scripts/build_windows_gpu_codecs.sh
+#   OR_AMF_INCLUDE_DIR     the folder that contains AMF/core/Version.h
+#                          (headers only; FFmpeg loads amfrt64.dll at run time)
+#   OR_SVT_AV1_PREFIX      the static SVT-AV1 install (lib/SvtAv1Enc.lib,
+#                          SvtAv1Enc.pc) built by scripts/build_windows_gpu_codecs.sh
 #   VCToolsInstallDir      MSVC toolset root (set by vcvarsall/msvc-dev-cmd)
 #   OR_REPO_ROOT           repository root (defaults to the current directory)
 #
@@ -26,6 +32,10 @@ if [[ -z "$build_root" ]]; then
 fi
 if [[ -z "${FFMPEG_CODEC_PREFIX:-}" || -z "${OR_ZLIB_PREFIX:-}" || -z "${VCToolsInstallDir:-}" ]]; then
   echo "FFMPEG_CODEC_PREFIX, OR_ZLIB_PREFIX and VCToolsInstallDir are required" >&2
+  exit 2
+fi
+if [[ -z "${OR_VPL_PREFIX:-}" || -z "${OR_AMF_INCLUDE_DIR:-}" || -z "${OR_SVT_AV1_PREFIX:-}" ]]; then
+  echo "OR_VPL_PREFIX, OR_AMF_INCLUDE_DIR and OR_SVT_AV1_PREFIX are required for the multi-vendor encoder build" >&2
   exit 2
 fi
 env_file="$build_root/ffmpeg-build-env.txt"
@@ -70,23 +80,37 @@ read -r -a common_configure_args <<< "$FFMPEG_COMMON_CONFIGURE_ARGS"
 read -r -a helper_configure_args <<< "$FFMPEG_HELPER_CONFIGURE_ARGS"
 read -r -a export_configure_args <<< "$FFMPEG_EXPORT_CONFIGURE_ARGS"
 configure_args=("--prefix=$prefix_win" --toolchain=msvc --target-os=win64 --arch=x86_64 "${common_configure_args[@]}" "${helper_configure_args[@]}" "${export_configure_args[@]}")
-# Media Foundation is Windows' own H.264 encoder. It needs no extra library and
-# no extra licence, so the MP4 export profile uses it here instead of the Apple
-# VideoToolbox encoder that only exists in the macOS package.
-# The Media Foundation encoder keeps its D3D11 device context in `MFContext`,
-# and that field only exists when the D3D11 hwaccel is configured; without it
-# mfenc.c does not compile under MSVC. D3D11 comes with the Windows SDK, so the
-# hwaccel is enabled next to the encoder rather than left to autodetect.
-configure_args+=("--enable-mediafoundation" "--enable-d3d11va" "--enable-encoder=h264_mf")
-# NVENC is the NVIDIA path and usually beats Media Foundation on the same
-# machine. The encoder is compiled in unconditionally (the headers are a build
-# dependency only) and the app probes for a driver before it selects it.
-configure_args+=("--enable-ffnvcodec" "--enable-nvenc" "--enable-encoder=h264_nvenc")
+# Media Foundation is Windows' own encoder family (H.264 and HEVC). It needs no
+# extra library and no extra licence, so the MP4 export profile has an OS-wide
+# safety net instead of the Apple VideoToolbox encoder that only exists in the
+# macOS package. The Media Foundation encoders keep their D3D11 device context
+# in `MFContext`, and that field only exists when the D3D11 hwaccel is
+# configured; D3D11 comes with the Windows SDK, so the hwaccel is enabled next
+# to the encoders rather than left to autodetect. Media Foundation is never
+# labelled hardware by name: the stock software MFT opens on every machine.
+configure_args+=("--enable-mediafoundation" "--enable-d3d11va" "--enable-encoder=h264_mf,hevc_mf")
+# NVIDIA NVENC: the headers are a build dependency only (ffnvcodec from the
+# pinned nv-codec-headers); the driver's nvEncodeAPI64.dll is loaded at
+# run time when an encoder opens and no NVIDIA library is linked.
+configure_args+=("--enable-ffnvcodec" "--enable-nvenc" "--enable-encoder=h264_nvenc,hevc_nvenc,av1_nvenc")
+# Intel Quick Sync through oneVPL (libvpl). oneVPL is linked STATICALLY
+# (`vpl.lib` from the static dispatcher build) so a machine without an Intel GPU
+# or without libvpl.dll still starts: there is no libvpl.dll to find. A probe
+# open that finds no Intel device fails cleanly (`opens=false`).
+configure_args+=("--enable-libvpl" "--enable-encoder=h264_qsv,hevc_qsv,av1_qsv")
+# AMD AMF: headers only (AMF/core/Version.h); FFmpeg loads amfrt64.dll from
+# the installed driver at run time, so a non-AMD machine never sees a missing
+# DLL at start.
+configure_args+=("--enable-amf" "--enable-encoder=h264_amf,hevc_amf,av1_amf")
+# SVT-AV1 (BSD-3-Clause) is the universal software AV1 encoder, static link.
+configure_args+=("--enable-libsvtav1" "--enable-encoder=libsvtav1")
 # MSVC lacks the C23 stdbit.h header. Expose FFmpeg's own compatible
 # implementation during configure so compiler feature checks can use it.
 stdbit_compat="$(cygpath -am "$source/compat/stdbit")"
 test -f "$source/compat/stdbit/stdbit.h"
-configure_args+=("--extra-cflags=-I$stdbit_compat")
+amf_include="$(cygpath -am "$OR_AMF_INCLUDE_DIR")"
+test -f "$(cygpath -u "$OR_AMF_INCLUDE_DIR")/AMF/core/Version.h"
+configure_args+=("--extra-cflags=-I$stdbit_compat -I$amf_include")
 # MSYS2's /usr/bin also contains link.exe, but FFmpeg's MSVC wrapper
 # falls back to PATH lookup when bare `cl` is unavailable. Put the
 # adjacent Visual Studio linker first so that probe links use MSVC.
@@ -121,11 +145,17 @@ test -f "$codec_pkgconfig/vpx.pc"
 # NVENC comes from the pinned ffnvcodec headers only; no NVIDIA library is
 # linked, because the driver is loaded at run time.
 test -f "$codec_pkgconfig/ffnvcodec.pc"
-export PKG_CONFIG_PATH="$prefix/lib/pkgconfig:$codec_pkgconfig:/clang64/lib/pkgconfig:/clang64/share/pkgconfig"
+vpl_pc="$(cygpath -u "$OR_VPL_PREFIX")/lib/pkgconfig"
+test -f "$vpl_pc/vpl.pc"
+svt_pc="$(cygpath -u "$OR_SVT_AV1_PREFIX")/lib/pkgconfig"
+test -f "$svt_pc/SvtAv1Enc.pc"
+export PKG_CONFIG_PATH="$prefix/lib/pkgconfig:$codec_pkgconfig:$vpl_pc:$svt_pc:/clang64/lib/pkgconfig:/clang64/share/pkgconfig"
 test "$(pkg-config --modversion opus)" = "1.6.1"
 test "$(pkg-config --modversion vpx)" = "1.17.0"
 pkg-config --exists ffnvcodec
-pkg-config --static --libs opus vpx
+pkg-config --exists "vpl >= 2.6"
+pkg-config --exists SvtAv1Enc
+pkg-config --static --libs opus vpx SvtAv1Enc
 test "$(pkg-config --modversion zlib)" = "1.3.2"
 pkg-config --cflags --libs zlib
 # zlib is statically linked into the MSVC helper executables.
@@ -133,6 +163,13 @@ cp "$build_root/ZLIB-LICENSE.txt" "$prefix/ZLIB-LICENSE.txt"
 ./configure "${configure_args[@]}"
 # Codec component selections are emitted in config_components.h;
 # config.h contains FFmpeg's build/platform configuration instead.
+for component in CONFIG_H264_MF_ENCODER CONFIG_HEVC_MF_ENCODER CONFIG_H264_QSV_ENCODER CONFIG_HEVC_QSV_ENCODER CONFIG_AV1_QSV_ENCODER CONFIG_H264_AMF_ENCODER CONFIG_HEVC_AMF_ENCODER CONFIG_AV1_AMF_ENCODER CONFIG_H264_NVENC_ENCODER CONFIG_HEVC_NVENC_ENCODER CONFIG_AV1_NVENC_ENCODER CONFIG_LIBSVTAV1_ENCODER; do
+  if ! grep -Eq "^#define $component 1$" config_components.h; then
+    echo "FFmpeg did not configure $component; the Windows multi-vendor encoder set is incomplete:" >&2
+    grep -n -B 4 -A 12 -i -E 'qsv|amf|nvenc|svtav1|libvpl|mfenc' ffbuild/config.log | tail -n 120 || true
+    exit 1
+  fi
+done
 if ! grep -Eq '^#define CONFIG_H264_MF_ENCODER 1$' config_components.h; then
   echo "FFmpeg did not configure the Media Foundation H.264 encoder, so the"
   echo "Windows package could not export MP4. Configure probe output:"

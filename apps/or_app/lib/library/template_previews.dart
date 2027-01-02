@@ -1,11 +1,11 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../motion/motion_library_controller.dart';
 import '../motion/motion_starters.dart';
 import 'project_templates.dart';
+import '../support/host_platform.dart';
 
 /// Supplies the still a template card shows before the template is used.
 ///
@@ -27,7 +27,7 @@ class MotionTemplatePreviews implements TemplatePreviews {
     Future<Directory> Function()? supportDirectory,
     this.stillAtMilliseconds = 1400,
   }) : _gateway = gateway ?? const RustMotionLibraryGateway(),
-       _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
+       _supportDirectory = supportDirectory ?? defaultSupportDirectory;
 
   final MotionLibraryGateway _gateway;
   final Future<Directory> Function() _supportDirectory;

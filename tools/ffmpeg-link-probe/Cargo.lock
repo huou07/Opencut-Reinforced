@@ -997,7 +997,7 @@ dependencies = [
 
 [[package]]
 name = "or_core"
-version = "0.1.33"
+version = "0.1.34"
 dependencies = [
  "base64",
  "flate2",
@@ -1009,7 +1009,6 @@ dependencies = [
  "subtitler",
  "url",
  "uuid",
- "windows-sys",
 ]
 
 [[package]]
@@ -1017,6 +1016,7 @@ name = "or_media"
 version = "0.1.0"
 dependencies = [
  "ffmpeg-the-third",
+ "libc",
  "or_core",
  "or_platform",
  "or_runtime",
@@ -1028,11 +1028,11 @@ dependencies = [
 
 [[package]]
 name = "or_platform"
-version = "0.1.33"
+version = "0.1.34"
 
 [[package]]
 name = "or_runtime"
-version = "0.1.33"
+version = "0.1.34"
 dependencies = [
  "or_core",
 ]

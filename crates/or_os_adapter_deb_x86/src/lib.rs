@@ -5,11 +5,14 @@
 //! A future Fedora/ARM64 adapter reuses `posix`/`paths`/`probe` and differs only
 //! in identity/packaging metadata.
 
+mod fs_guard;
+mod garbage;
 mod machine;
 mod paths;
 mod posix;
 mod probe;
 
+pub use fs_guard::is_host_metadata_name;
 pub use machine::{parse_cpu, plan_machine_profile};
 
 use or_platform::{
@@ -34,7 +37,42 @@ pub static DEB_X86: DebX86Adapter = DebX86Adapter;
 
 /// Install the Debian adapter as the process-wide host adapter. Idempotent.
 pub fn install_host() -> bool {
+    tune_glibc_allocator();
     or_platform::install_host(&DEB_X86)
+}
+
+/// Pins glibc's mmap and trim thresholds for the process.
+///
+/// Video decoding allocates and frees full-frame buffers (3–8 MB) on decoder
+/// worker threads. glibc's dynamic mmap threshold raised itself to ~32 MB after
+/// the first large block was freed, so later frame buffers could land in the
+/// per-thread arenas — and a freed frame stayed in the arena instead of being
+/// unmapped. Closing a project then showed ~900 MB resident at Home while only
+/// ~400 MB was live. Pinning the threshold keeps large buffers mmap'd (unmapped
+/// on free) and makes freed arena tops return to the OS. Setting
+/// `M_MMAP_THRESHOLD` explicitly also disables glibc's dynamic adjustment.
+fn tune_glibc_allocator() {
+    // glibc-only: the crate is compiled by other-target test bins that link it
+    // as a dev-dependency, where `mallopt` does not exist.
+    #[cfg(target_os = "linux")]
+    {
+        use std::sync::OnceLock;
+        static TUNED: OnceLock<()> = OnceLock::new();
+        TUNED.get_or_init(|| {
+            unsafe extern "C" {
+                fn mallopt(param: i32, value: i32) -> i32;
+            }
+            const M_TRIM_THRESHOLD: i32 = -1;
+            const M_MMAP_THRESHOLD: i32 = -3;
+            // SAFETY: `mallopt` takes two integers; both values are the documented
+            // glibc constants for the trim and mmap thresholds. No pointer or
+            // lifetime contract is involved.
+            unsafe {
+                let _ = mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+                let _ = mallopt(M_TRIM_THRESHOLD, 128 * 1024);
+            }
+        });
+    }
 }
 
 const IDENTITY: RuntimeIdentity = RuntimeIdentity {
@@ -112,6 +150,14 @@ impl PlatformAdapter for DebX86Adapter {
         posix::kill_process_tree(pid)
     }
 
+    fn configure_child_process(&self, command: &mut std::process::Command) {
+        posix::configure_child_process(command);
+    }
+
+    fn install_terminate_hook(&self, hook: Box<dyn Fn() + Send + 'static>) -> bool {
+        posix::install_terminate_hook(hook)
+    }
+
     fn encoder_candidates(&self, family: EncoderFamily) -> &'static [&'static str] {
         match family {
             EncoderFamily::H264 => probe::H264_ENCODER_CANDIDATES,
@@ -136,6 +182,17 @@ impl PlatformAdapter for DebX86Adapter {
         probe::loaded_library_path(needle)
     }
 
+    fn loader_environment(&self, library_dir: &Path) -> Vec<(String, std::ffi::OsString)> {
+        // glibc reads LD_LIBRARY_PATH; prepend the requested directory to the
+        // current list so a prefix helper resolves its own FFmpeg libraries.
+        let mut paths = vec![library_dir.to_path_buf()];
+        paths.extend(self.dynamic_library_search_paths());
+        match std::env::join_paths(paths) {
+            Ok(joined) => vec![("LD_LIBRARY_PATH".to_owned(), joined)],
+            Err(_) => Vec::new(),
+        }
+    }
+
     fn hardware_hints(&self) -> HardwareHints {
         probe::hardware_hints()
     }
@@ -149,8 +206,40 @@ impl PlatformAdapter for DebX86Adapter {
         machine::plan_machine_profile(IDENTITY.adapter_id, &sysfs, &env, encoders, wgpu)
     }
 
+    fn machine_encoder_selections(
+        &self,
+        profile: &or_platform::MachineProfile,
+        encoders: &or_platform::EncoderProbeTable,
+    ) -> Vec<or_platform::EncodeSelection> {
+        let encode_device = profile.overrides.encode_device.as_deref();
+        let mut warnings = Vec::new();
+        machine::plan_encode_selections(
+            &profile.gpus,
+            &encoders.entries,
+            encode_device,
+            profile.overrides.disable_hw_encode,
+            &mut warnings,
+        )
+    }
+
+    fn file_change_identity(&self, metadata: &std::fs::Metadata) -> (u64, i128) {
+        use std::os::unix::fs::MetadataExt;
+        (
+            metadata.ino(),
+            i128::from(metadata.ctime()) * 1_000_000_000 + i128::from(metadata.ctime_nsec()),
+        )
+    }
+
+    fn recreate_symlink(&self, target: &Path, link: &Path) -> std::io::Result<()> {
+        std::os::unix::fs::symlink(target, link)
+    }
+
     fn system_font_directories(&self) -> Vec<PathBuf> {
         probe::system_font_directories(self.paths().home.as_deref())
+    }
+
+    fn is_host_metadata_name(&self, name: &str) -> bool {
+        fs_guard::is_host_metadata_name(name)
     }
 
     fn vpn_ipv4_addresses(&self) -> Vec<std::net::IpAddr> {
@@ -158,7 +247,62 @@ impl PlatformAdapter for DebX86Adapter {
     }
 
     fn program_search_directories(&self) -> Vec<PathBuf> {
-        probe::program_search_directories()
+        probe::program_search_directories(self.paths().home.as_deref())
+    }
+
+    fn garbage_policy(&self) -> or_platform::garbage::GarbagePolicy {
+        let env = |key: &str| std::env::var_os(key);
+        let paths = paths::resolve(env);
+        let custom_cache_root = env("OR_CACHE_ROOT")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute());
+        let custom_data_root = env("OR_DATA_ROOT")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute());
+        let mut temp_roots: Vec<PathBuf> = Vec::new();
+        if let Some(runtime) = &paths.runtime_temp_dir {
+            temp_roots.push(runtime.clone());
+        }
+        let env_temp = std::env::temp_dir();
+        if !temp_roots.iter().any(|root| root == &env_temp) {
+            temp_roots.push(env_temp);
+        }
+        let downloads = garbage::downloads_directory(paths.home.as_deref());
+        garbage::collect(
+            paths.home.as_deref(),
+            paths.cache_home.as_deref(),
+            paths.data_home.as_deref(),
+            custom_cache_root.as_deref(),
+            custom_data_root.as_deref(),
+            &temp_roots,
+            downloads.as_deref(),
+        )
+    }
+
+    fn removal_failure_is_in_use(&self, error: &std::io::Error) -> bool {
+        // EBUSY (16) and ETXTBSY (26): another process holds the file open.
+        matches!(error.raw_os_error(), Some(16) | Some(26))
+    }
+
+    fn disk_usage(&self, path: &Path) -> Option<(u64, u64)> {
+        garbage::disk_usage(path)
+    }
+
+    fn release_freed_heap(&self) {
+        #[cfg(target_os = "linux")]
+        {
+            unsafe extern "C" {
+                fn malloc_trim(pad: usize) -> i32;
+            }
+            // SAFETY: `malloc_trim` takes a single `size_t` padding argument and
+            // has no pointer or lifetime contract; 0 releases everything
+            // releasable.
+            unsafe {
+                let _ = malloc_trim(0);
+            }
+        }
     }
 }
 
@@ -191,6 +335,24 @@ mod tests {
         assert_eq!(caps.ffmpeg_library_rpath_token, "$ORIGIN");
         assert_eq!(adapter.helper_binary_name("ffmpeg"), "ffmpeg");
         assert_eq!(adapter.helper_binary_name("ffprobe"), "ffprobe");
+    }
+
+    #[test]
+    fn optional_tool_directories_include_the_per_user_installer_folders() {
+        let directories = probe::program_search_directories(Some(Path::new("/home/tester")));
+        for expected in [
+            PathBuf::from("/usr/local/bin"),
+            PathBuf::from("/usr/bin"),
+            PathBuf::from("/bin"),
+            PathBuf::from("/home/tester/.local/bin"),
+            PathBuf::from("/home/tester/.cargo/bin"),
+        ] {
+            assert!(
+                directories.contains(&expected),
+                "missing {}",
+                expected.display()
+            );
+        }
     }
 
     #[test]
@@ -318,6 +480,21 @@ mod tests {
             adapter.packaged_library_dir(Path::new("/opt/or/or_app")),
             Some(PathBuf::from("/opt/or/lib"))
         );
+        // The loader seam names LD_LIBRARY_PATH for a child, prepending the
+        // requested library directory (a prefix ffmpeg resolves its own libs).
+        let overrides = adapter.loader_environment(Path::new("/opt/ffmpeg-prefix/lib"));
+        assert_eq!(overrides.len(), 1);
+        assert_eq!(overrides[0].0, "LD_LIBRARY_PATH");
+        assert!(
+            overrides[0]
+                .1
+                .to_string_lossy()
+                .starts_with("/opt/ffmpeg-prefix/lib"),
+            "{overrides:?}"
+        );
+        // `/proc/self/maps` exists on Linux only; the crate is compiled by other
+        // targets' test bins as a dev-dependency, where this read has no source.
+        #[cfg(target_os = "linux")]
         assert!(
             adapter
                 .loaded_library_path("libc.so")
@@ -363,5 +540,62 @@ mod tests {
         );
         adapter.terminate_process(pid);
         assert!(adapter.kill_process_tree(pid).is_ok());
+    }
+
+    #[test]
+    fn a_child_spawned_for_a_harness_is_in_its_own_process_group_and_killed_as_a_tree() {
+        use or_platform::PlatformAdapter;
+        let adapter = DebX86Adapter::new();
+        let mut command = std::process::Command::new("/bin/sh");
+        command.args(["-c", "sleep 300 & echo $!; wait"]);
+        let mut child = adapter.spawn_child(&mut command).expect("spawn wrapper");
+        let pid = child.id();
+        // The child leads its own process group (pgid == pid) so its grandchild
+        // (the background sleep) can be signalled with the group.
+        let pgid = std::process::Command::new("ps")
+            .args(["-o", "pgid=", "-p", &pid.to_string()])
+            .output()
+            .ok()
+            .and_then(|out| {
+                String::from_utf8_lossy(&out.stdout)
+                    .trim()
+                    .parse::<u32>()
+                    .ok()
+            });
+        assert_eq!(pgid, Some(pid), "the harness child is its own group leader");
+        // Give the shell a moment to start the background sleep.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(adapter.kill_process_tree(pid).is_ok());
+        // Reap the direct child first: a zombie still belongs to the group.
+        let _ = child.wait();
+        // SIGTERM is delivered asynchronously; let the group finish exiting.
+        for _ in 0..40 {
+            let empty = std::process::Command::new("pgrep")
+                .args(["-g", &pid.to_string()])
+                .output()
+                .ok()
+                .map(|out| out.stdout.trim_ascii().is_empty())
+                .unwrap_or(true);
+            if empty {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        // The group is gone: no process remains in it.
+        let survivors = std::process::Command::new("pgrep")
+            .args(["-g", &pid.to_string()])
+            .output()
+            .ok()
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            .unwrap_or_default();
+        if !survivors.is_empty() {
+            let ps = std::process::Command::new("ps")
+                .args(["-o", "pid,pgid,ppid,stat,cmd", "-p", survivors.trim()])
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+                .unwrap_or_default();
+            panic!("no process may survive in the harness group: {survivors:?}\n{ps}");
+        }
+        let _ = child.wait();
     }
 }

@@ -66,3 +66,11 @@ nohup.out
 /showcase/**/*.webm.*.json
 /showcase/**/*.mkv.*.json
 /showcase/**/*.mov.*.json
+
+# Operator machine layout for `scripts/or_release.py` (ssh aliases, checkout
+# roots, toolchain prefixes). Per-machine, never committed; the neutral
+# template `.or-release.local.example.json` is tracked instead.
+# Runtime pid file written by local monitors (never a source file).
+monitor.pid
+.or-release.local.json
+.or-release/

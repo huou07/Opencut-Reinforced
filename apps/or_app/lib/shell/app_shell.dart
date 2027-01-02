@@ -10,7 +10,6 @@ import '../design/or_colors.dart';
 import '../design/or_typography.dart';
 
 import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:or_viewer_texture/or_viewer_texture.dart';
 import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 
@@ -29,6 +28,8 @@ import '../design/or_spacing.dart';
 import '../production/editor_settings.dart';
 import '../production/editor_settings_factory.dart';
 import '../updates/machine_profile.dart';
+import '../updates/github_release.dart';
+import '../updates/resource_center.dart';
 import '../updates/system_check.dart';
 import '../project/export_capability.dart';
 import '../project/export_profile.dart';
@@ -176,7 +177,12 @@ class AppShell extends StatefulWidget {
     this.workspaceRoot = workspaceForProjectPath,
     this.workspaceReader = readWorkspaceFromBridge,
     this.catalogueLookup = catalogueEntryForFile,
+    this.resourceCenterService = const ResourceCenterService(),
   });
+
+  /// Installs the speech runtime from the caption dialog when the packaged
+  /// runtime is missing; injectable so a widget lane does not download.
+  final ResourceCenterService resourceCenterService;
 
   /// Asks which catalogue entry a file's own bytes are.
   ///
@@ -506,6 +512,7 @@ class _AppShellState extends State<AppShell> {
   bool _sessionWriteInFlight = false;
   DateTime? _lastSessionWriteAt;
   Timer? _workspaceSyncTimer;
+  StreamSubscription<void>? _workspaceWatchSubscription;
   bool _workspaceSyncing = false;
   String _recentProjectsSignature = '';
   HostFilesClient? _webFilesClient;
@@ -990,6 +997,55 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  /// Subscribes to the session store's change stream; returns false when the
+  /// store has no watch (so the caller installs the fallback timer).
+  bool _watchSharedWorkspace() {
+    final Stream<void>? changes;
+    try {
+      changes = _sessionStore.watch();
+    } catch (_) {
+      return false;
+    }
+    if (changes == null) return false;
+    _workspaceWatchSubscription?.cancel();
+    _workspaceWatchSubscription = changes.listen(
+      (_) {
+        if (mounted) unawaited(_syncSharedWorkspace());
+      },
+      onError: (Object _) {
+        // A watch that errors (inotify limit, directory removed) must not lose
+        // the sync: re-arm after a moment and keep the slow safety timer as the
+        // backstop, so a browser change still reaches the window.
+        if (!mounted) return;
+        _ensureWorkspaceSafetyTimer();
+        Future<void>.delayed(const Duration(seconds: 2), () {
+          if (!mounted) return;
+          if (!_watchSharedWorkspace()) _ensureWorkspaceSafetyTimer();
+        });
+      },
+      onDone: () {
+        // The stream ends if the directory is removed/replaced; re-arm once.
+        if (!mounted) return;
+        Future<void>.delayed(const Duration(seconds: 2), () {
+          if (!mounted) return;
+          if (!_watchSharedWorkspace()) _ensureWorkspaceSafetyTimer();
+        });
+      },
+      cancelOnError: false,
+    );
+    // The watch answers the common case; a low-frequency timer is the safe
+    // backstop for an event the platform's watch might drop.
+    _ensureWorkspaceSafetyTimer();
+    return true;
+  }
+
+  void _ensureWorkspaceSafetyTimer() {
+    _workspaceSyncTimer ??= Timer.periodic(
+      const Duration(seconds: 10),
+      (_) => unawaited(_syncSharedWorkspace()),
+    );
+  }
+
   /// Brings the desktop tab row and recent list into step with the canonical
   /// workspace the browser also writes.
   ///
@@ -1237,6 +1293,24 @@ class _AppShellState extends State<AppShell> {
   Timer? _projectEventRefreshTimer;
   ProjectSessionHandle? _pendingProjectEventSession;
   BigInt? _pendingProjectEventRevision;
+
+  /// Set while an event-driven refresh is running, so a burst of edits cannot
+  /// start overlapping refreshes.
+  ///
+  /// Each refresh reads the summary, the media page, every track's clip page
+  /// and the markers and maps them into Dart objects. A burst of ten edits
+  /// arriving while the first refresh is still in flight used to start ten
+  /// overlapping refreshes, each mapping the whole timeline again: the Dart
+  /// isolate stayed busy, the delayed replies read as 600 ms–5 s per call,
+  /// `/api/command` waited behind them, and the process kept several copies of
+  /// the timeline alive (measured 2026-12-29, `Minh hoạ về AI`: RSS +20 MB per
+  /// edit; headless host flat at 10 ms).
+  bool _projectEventRefreshInFlight = false;
+
+  /// Set when an edit arrives during an in-flight event refresh: the refresh
+  /// that is running is stale, so one more runs when it finishes, against the
+  /// newest revision only.
+  bool _projectEventRefreshPending = false;
 
   /// The session this shell is closing on purpose, if any.
   ///
@@ -1652,13 +1726,18 @@ class _AppShellState extends State<AppShell> {
     if (!kIsWeb) {
       unawaited(_serveRemoteWebAtLaunch());
       // The browser is a second view of this workspace and may open, switch or
-      // close projects. Reading the canonical tab row a few times a minute keeps
-      // the desktop strip and recent list in step with it without polling the
-      // host; only a changed row is acted on.
-      _workspaceSyncTimer = Timer.periodic(
-        const Duration(milliseconds: 1500),
-        (_) => unawaited(_syncSharedWorkspace()),
-      );
+      // close projects. Watch the canonical tab file instead of polling it
+      // every 1.5 s: a directory watch reports the atomic temp+rename write the
+      // browser performs, and the listener then runs the same sync it always
+      // did. A store that cannot watch (a test's in-memory store) falls back to
+      // the slow timer so the sync never silently disappears.
+      final watched = _watchSharedWorkspace();
+      if (!watched) {
+        _workspaceSyncTimer = Timer.periodic(
+          const Duration(seconds: 10),
+          (_) => unawaited(_syncSharedWorkspace()),
+        );
+      }
     }
     if (widget.initialProjectPath != null) {
       unawaited(_openInitialProject());
@@ -1675,7 +1754,7 @@ class _AppShellState extends State<AppShell> {
   /// Loads the person's own creative directions beside the bundled ones.
   Future<void> _loadDirections() async {
     try {
-      final directory = await getApplicationSupportDirectory();
+      final directory = await defaultSupportDirectory();
       final store = CreativeDirectionStore.inDirectory(directory);
       final items = await store.load();
       if (!mounted) return;
@@ -1723,6 +1802,8 @@ class _AppShellState extends State<AppShell> {
     _recoveryCheckpoint = null;
     _workspaceSyncTimer?.cancel();
     _workspaceSyncTimer = null;
+    unawaited(_workspaceWatchSubscription?.cancel());
+    _workspaceWatchSubscription = null;
     _webWorkspaceDebounce?.cancel();
     _webWorkspaceDebounce = null;
     unawaited(_webWorkspaceSubscription?.cancel());
@@ -2116,9 +2197,11 @@ class _AppShellState extends State<AppShell> {
                 onReverseClip: () =>
                     _editorKey.currentState?.toggleSelectedClipReverse(),
                 child: Scaffold(
-                  // Web resizes the layout viewport itself via
-                  // interactive-widget=resizes-content; adding viewInsets a
-                  // second time here would reserve the keyboard twice.
+                  // Native lets Flutter move the Scaffold for the keyboard.
+                  // On the web `interactive-widget=resizes-content` already
+                  // shrinks the layout viewport, and the sheets apply the one
+                  // effective inset themselves; resizing the Scaffold too would
+                  // reserve the keyboard a second time.
                   resizeToAvoidBottomInset: !kIsWeb,
                   body: SafeArea(
                     bottom: false,
@@ -2441,6 +2524,7 @@ class _AppShellState extends State<AppShell> {
       projectGateway: widget.projectGateway,
       session: _activeSession,
       editorSettingsStore: _editorSettingsStore,
+      exportCapabilityCache: _exportCapability,
       onCopyDescriptor: _copyDescriptorPath,
       onOpenEditorPreview: () => _select(AppDestination.editorPreview),
       initialSection: _settingsInitialSection,
@@ -2814,7 +2898,7 @@ class _AppShellState extends State<AppShell> {
       try {
         Directory volume;
         try {
-          volume = await getApplicationSupportDirectory();
+          volume = await defaultSupportDirectory();
         } catch (_) {
           volume = Directory.current;
         }
@@ -2823,11 +2907,17 @@ class _AppShellState extends State<AppShell> {
         facts = null;
       }
     }
-    final capability = await _exportCapability.load();
+    // The export capability is NOT measured here. Asking for it opens the
+    // FFmpeg encoder table (and on Linux libva/iHD) just to draw a line in the
+    // first-run panel, which is not what Home needs (measured 2026-12-28: the
+    // probe ran ~211–231 ms before the first frame and loaded ~30 MB of
+    // libraries). The panel's machine line is enough at Home; the export line
+    // is filled when a surface that needs it is shown: the Export dialog,
+    // Settings → Export formats and the Performance report call
+    // `<ExportCapabilityCache>.load()` themselves.
     if (!mounted) return;
     setState(() {
       _hostFacts = facts;
-      _capability = capability;
     });
   }
 
@@ -4626,7 +4716,7 @@ class _AppShellState extends State<AppShell> {
   Future<Directory> _soundLibraryDirectory() async {
     final override = widget.soundLibraryDirectory;
     if (override != null) return override();
-    final support = await getApplicationSupportDirectory();
+    final support = await defaultSupportDirectory();
     return Directory('${support.path}${Platform.pathSeparator}library-sounds');
   }
 
@@ -4991,6 +5081,19 @@ class _AppShellState extends State<AppShell> {
   /// desktop having one open first. The surface therefore runs with an empty
   /// workspace; the first project the page creates fills it. A project later
   /// opened in the window seeds the same surface when the workspace is empty.
+  Future<void> _stopRemoteWebSurface() async {
+    final gateway = widget.projectGateway;
+    try {
+      if (gateway is DetachedWebSurfaceGateway) {
+        await (gateway as DetachedWebSurfaceGateway).stopDetachedWebSurface();
+      } else if (_activeSession != null) {
+        await gateway.stopWebSurface(_activeSession!);
+      }
+    } catch (_) {
+      // The process is exiting; a surface already gone needs no notice.
+    }
+  }
+
   Future<void> _serveRemoteWebAtLaunch() async {
     final gateway = widget.projectGateway;
     if (gateway is! DetachedWebSurfaceGateway) return;
@@ -5243,6 +5346,10 @@ class _AppShellState extends State<AppShell> {
         }
         _pendingProjectEventSession = session;
         _pendingProjectEventRevision = event.revision;
+        if (_projectEventRefreshInFlight) {
+          _projectEventRefreshPending = true;
+          return;
+        }
         _projectEventRefreshTimer?.cancel();
         _projectEventRefreshTimer = Timer(Duration.zero, () {
           _projectEventRefreshTimer = null;
@@ -5262,12 +5369,43 @@ class _AppShellState extends State<AppShell> {
               pendingRevision <= active.revision) {
             return;
           }
-          unawaited(_refreshProjectState(pending));
+          unawaited(_runProjectEventRefresh(pending));
         });
         return;
       }
       await _refreshProjectState(session);
     }
+  }
+
+  /// Runs one event-driven refresh at a time; an edit that arrived while it
+  /// was running is folded into a single follow-up refresh of the newest state.
+  Future<void> _runProjectEventRefresh(ProjectSessionHandle session) async {
+    if (_projectEventRefreshInFlight) {
+      _projectEventRefreshPending = true;
+      return;
+    }
+    _projectEventRefreshInFlight = true;
+    _projectEventRefreshPending = false;
+    try {
+      await _refreshProjectState(session);
+    } finally {
+      _projectEventRefreshInFlight = false;
+    }
+    if (!mounted || !_projectEventRefreshPending) return;
+    _projectEventRefreshPending = false;
+    final pending = _pendingProjectEventSession ?? session;
+    final pendingRevision = _pendingProjectEventRevision;
+    _pendingProjectEventSession = null;
+    _pendingProjectEventRevision = null;
+    if (!identical(pending, _activeSession)) return;
+    final active = _activeProject;
+    if (active != null &&
+        pendingRevision != null &&
+        pendingRevision > BigInt.zero &&
+        pendingRevision <= active.revision) {
+      return;
+    }
+    await _runProjectEventRefresh(pending);
   }
 
   Future<ProjectReadModel?> _runProjectAction(
@@ -6384,6 +6522,124 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  /// Offers the one-click speech-runtime install when the caption flow finds no
+  /// runtime, with progress, and returns true when the runtime is now present.
+  ///
+  /// The message used to say the feature was "not included in this
+  /// installation" with no way forward; a clean machine can install the same
+  /// pinned Whisper engine the settings panel uses (2026-12-30 audit).
+  Future<bool> _offerSpeechRuntimeInstall() async {
+    var received = 0;
+    var total = 0;
+    var busy = false;
+    var errorText = '';
+    var installed = false;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) {
+          return AlertDialog(
+            scrollable: true,
+            key: const ValueKey('speech-runtime-install-dialog'),
+            title: const Text('Speech runtime needed'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Local caption generation needs the speech runtime (Whisper). '
+                  'It is not installed yet; the app can download and verify the '
+                  'pinned engine now.',
+                ),
+                if (busy) ...[
+                  const SizedBox(height: 12),
+                  LinearProgressIndicator(
+                    value: total > 0 ? received / total : null,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    total > 0
+                        ? 'Downloading ${(received / (1024 * 1024)).toStringAsFixed(1)} of ${(total / (1024 * 1024)).toStringAsFixed(1)} MiB…'
+                        : 'Installing…',
+                    key: const ValueKey('speech-runtime-install-progress'),
+                    style: const TextStyle(
+                      color: OrColors.textSecondary,
+                      fontSize: OrType.tinySize,
+                    ),
+                  ),
+                ],
+                if (errorText.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    errorText,
+                    key: const ValueKey('speech-runtime-install-error'),
+                    style: TextStyle(
+                      color: Theme.of(dialogContext).colorScheme.error,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => Navigator.of(dialogContext).pop(),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                key: const ValueKey('speech-runtime-install-confirm'),
+                onPressed: busy
+                    ? null
+                    : () async {
+                        setDialogState(() {
+                          busy = true;
+                          errorText = '';
+                          received = 0;
+                          total = 0;
+                        });
+                        try {
+                          await widget.resourceCenterService
+                              .installSpeechRuntimeForPanel(
+                                onProgress: (now, target) {
+                                  if (!dialogContext.mounted) return;
+                                  setDialogState(() {
+                                    received = now;
+                                    total = target;
+                                  });
+                                },
+                              );
+                          if (!dialogContext.mounted) return;
+                          installed = true;
+                          setDialogState(() => busy = false);
+                          Navigator.of(dialogContext).pop();
+                        } on GithubReleaseException catch (error) {
+                          if (!mounted || !dialogContext.mounted) return;
+                          setDialogState(() {
+                            busy = false;
+                            errorText = error.message;
+                          });
+                        } catch (_) {
+                          if (!mounted || !dialogContext.mounted) return;
+                          setDialogState(() {
+                            busy = false;
+                            errorText =
+                                'The speech runtime could not be installed. '
+                                'Try again.';
+                          });
+                        }
+                      },
+                child: Text(busy ? 'Installing…' : 'Install speech runtime'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    return installed;
+  }
+
   Future<void> _generateCaptions(ProjectMediaItem media) async {
     final session = _activeSession;
     final snapshot = _activeProject;
@@ -6414,10 +6670,24 @@ class _AppShellState extends State<AppShell> {
         orElse: () => models.first,
       );
       if (!model.providerAvailable) {
-        _showUnavailable(
-          'Local caption generation is not included in this installation.',
+        // Offer the same one-click install the settings panel has, then re-read
+        // the catalogue: the host recognises the installed runtime without a
+        // restart, so the caption run can continue right away.
+        final installedHere = await _offerSpeechRuntimeInstall();
+        if (!installedHere || !mounted) return;
+        models = await widget.projectGateway.transcriptionModels(session);
+        if (models.isEmpty) return;
+        model = models.firstWhere(
+          (candidate) => candidate.active,
+          orElse: () => models.first,
         );
-        return;
+        if (!model.providerAvailable) {
+          _showUnavailable(
+            'The speech runtime is still not available after installing it. '
+            'Reopen the app and try again.',
+          );
+          return;
+        }
       }
       if (!model.installed) {
         final chosen = await _chooseSpeechModel(session, models);
@@ -6725,12 +6995,36 @@ class _AppShellState extends State<AppShell> {
                   if (!providerAvailable) ...[
                     const SizedBox(height: 8),
                     Text(
-                      'This build does not include the local speech runtime, so '
-                      'models cannot be downloaded or run here. Reinstall the '
-                      'packaged app or install the local transcription helpers.',
+                      'The local speech runtime (Whisper) is not installed, so '
+                      'models cannot be downloaded or run yet. Install it here '
+                      'or from Settings → Resources.',
                       key: const ValueKey('speech-model-runtime-missing'),
                       style: TextStyle(
                         color: Theme.of(dialogContext).colorScheme.error,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('speech-model-install-runtime'),
+                        onPressed: () async {
+                          final installedHere =
+                              await _offerSpeechRuntimeInstall();
+                          if (!installedHere || !dialogContext.mounted) return;
+                          final refreshed = await widget.projectGateway
+                              .transcriptionModels(session);
+                          if (!dialogContext.mounted) return;
+                          setDialogState(() {
+                            if (refreshed.isNotEmpty) {
+                              catalog = refreshed;
+                              choice = activeOne() ?? refreshed.first;
+                            }
+                            errorText = '';
+                          });
+                        },
+                        icon: const Icon(Icons.download_outlined, size: 16),
+                        label: const Text('Install speech runtime'),
                       ),
                     ),
                   ],
@@ -6978,7 +7272,8 @@ class _AppShellState extends State<AppShell> {
       if (chosen == null || !mounted) return;
       if (!chosen.providerAvailable) {
         _showUnavailable(
-          'Local caption generation is not included in this installation.',
+          'Local caption generation needs the speech runtime. Install it from '
+          'Settings → Resources.',
         );
         return;
       }
@@ -7013,10 +7308,72 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  Future<ProjectTranscriptionModel?> _downloadSpeechModelOnHost(
+    TranscriptionModelHostDownloadGateway gateway,
+    ProjectSessionHandle session,
+    String modelId,
+  ) async {
+    BuildContext? dialogContext;
+    var dialogOpen = true;
+    final dialog = showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) {
+        dialogContext = context;
+        return const AlertDialog(
+          scrollable: true,
+          title: Text('Downloading local speech model'),
+          content: Row(
+            children: [
+              SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              SizedBox(width: 12),
+              Expanded(
+                child: Text('The host is downloading and verifying the model…'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    try {
+      final model = await gateway.downloadTranscriptionModelOnHost(
+        session,
+        modelId,
+      );
+      if (!mounted) return model;
+      final ui = dialogContext;
+      if (dialogOpen && ui != null && ui.mounted) {
+        dialogOpen = false;
+        Navigator.of(ui).pop();
+      }
+      await dialog;
+      return model;
+    } finally {
+      if (dialogOpen) {
+        final ui = dialogContext;
+        if (ui != null && ui.mounted) {
+          dialogOpen = false;
+          Navigator.of(ui).pop();
+        }
+      }
+    }
+  }
+
   Future<ProjectTranscriptionModel?> _downloadSpeechModel(
     ProjectSessionHandle session, {
     String modelId = 'whisper-small-multilingual',
   }) async {
+    if (kIsWeb &&
+        widget.projectGateway is TranscriptionModelHostDownloadGateway) {
+      return _downloadSpeechModelOnHost(
+        widget.projectGateway as TranscriptionModelHostDownloadGateway,
+        session,
+        modelId,
+      );
+    }
     final download = await widget.projectGateway
         .beginTranscriptionModelDownload(session, modelId);
     if (!mounted) {
@@ -11203,8 +11560,7 @@ class _AppShellState extends State<AppShell> {
       Directory directory;
       try {
         final resolved =
-            await (widget.audioCleanupDirectory ??
-                getApplicationSupportDirectory)();
+            await (widget.audioCleanupDirectory ?? defaultSupportDirectory)();
         directory = Directory(
           '${resolved.path}${Platform.pathSeparator}audio-cleanup',
         );
@@ -12118,7 +12474,18 @@ class _AppShellState extends State<AppShell> {
           );
     }
 
-    _mediaPreviewQueue.enqueue(items);
+    // Only the items whose preview is MISSING are queued. Enqueueing the whole
+    // page on every refresh re-requested and re-decoded every thumbnail on each
+    // `project_changed` event: one edit read ~50 PNGs and rebuilt the image
+    // cache again (measured 2026-12-29: RSS +20 MB per edit, 450–1000 ms per
+    // command while the decoder ran). `planMediaPreviews` already keeps a
+    // ready preview of the same kind; the queue must be given the same list.
+    _mediaPreviewQueue.enqueue([
+      for (final item in items)
+        if (mediaPreviewKind(item) != null &&
+            _mediaPreviews[item.mediaId]?.kind != mediaPreviewKind(item))
+          item,
+    ]);
 
     setState(() {
       _mediaPreviews
@@ -12447,7 +12814,10 @@ class _AppShellState extends State<AppShell> {
 
   Future<AppExitResponse> _onExitRequested() async {
     final tabs = List<ProjectTab>.of(_tabs.tabs);
-    if (tabs.isEmpty && _activeSession == null) return AppExitResponse.exit;
+    if (tabs.isEmpty && _activeSession == null) {
+      await _stopRemoteWebSurface();
+      return AppExitResponse.exit;
+    }
     try {
       // Flush the newest revision before the close prompt can end the process.
       await _autosave.request();
@@ -12506,6 +12876,7 @@ class _AppShellState extends State<AppShell> {
           _destination = AppDestination.home;
         });
       }
+      await _stopRemoteWebSurface();
       return AppExitResponse.exit;
     } catch (error) {
       if (mounted) {

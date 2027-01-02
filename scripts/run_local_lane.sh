@@ -349,9 +349,22 @@ LAST_STEP_START_EPOCH=0
 reset_bridge_hook_cache() {
   # Flutter's native-assets hook caches the bridge and does not invalidate it when
   # the pinned FFmpeg changes, so a stale asset linked against the system FFmpeg 7
-  # is reused. Removing the cache is the remedy AGENTS.md records.
-  rm -rf "$OR_LANE_ROOT/apps/or_app/.dart_tool/hooks_runner/or_app_bridge" \
-         "$OR_LANE_ROOT/apps/or_app/.dart_tool/hooks_runner/shared/or_app_bridge/build"
+  # is reused. The cache is ~3 GB and a cold rebuild costs minutes, so it is
+  # cleared only when an INPUT changed: the FFmpeg prefix path or any
+  # or_app_bridge source. The marker holds those; unchanged inputs keep the
+  # cached asset (a warm build).
+  local app="$OR_LANE_ROOT/apps/or_app"
+  local cache="$app/.dart_tool/hooks_runner/shared/or_app_bridge/build"
+  local marker="$app/.dart_tool/or_bridge_lane_inputs"
+  local bridge_dir="$OR_LANE_ROOT/crates/or_app_bridge"
+  local current
+  current="$( { echo "ffmpeg=${OR_LANE_FFMPEG_PREFIX:-}";       if [[ -d "$bridge_dir" ]]; then         find "$bridge_dir" -type f \( -name '*.rs' -o -name 'Cargo.toml' \) -print0           | sort -z | xargs -0 sha256sum 2>/dev/null;       fi; } | sha256sum | cut -d' ' -f1 )"
+  local previous=""
+  [[ -f "$marker" ]] && previous="$(cat "$marker")"
+  if [[ "$current" != "$previous" || ! -d "$cache" ]]; then
+    rm -rf "$app/.dart_tool/hooks_runner/or_app_bridge" "$cache"
+    printf '%s' "$current" > "$marker"
+  fi
 }
 
 packaged_build_deb() {
@@ -372,7 +385,24 @@ packaged_build_deb() {
   # `flutter build linux` rewrites the bundle and deletes data/web. Rebuild the
   # Flutter web editor and stage it again so the embedded surface serves the
   # same UI as the window instead of answering 404 at the root.
-  (cd apps/or_app && flutter --no-version-check build web --release --no-pub --no-web-resources-cdn) || exit 1
+  #
+  # `flutter build web` is a ~20 s fixed cost; skip it when the app's web inputs
+  # (lib/, web/, pubspec) are unchanged since the last web build and its output
+  # is still on disk (a source-hash marker, the same idea as the bridge cache).
+  local web_marker="$root/apps/or_app/.dart_tool/or_web_inputs"
+  local web_hash=""
+  web_hash="$( { grep -v '^#' "$root/apps/or_app/pubspec.yaml" 2>/dev/null || true; \
+    find "$root/apps/or_app/lib" "$root/apps/or_app/web" -type f \
+      \( -name '*.dart' -o -name '*.html' -o -name '*.json' -o -name '*.css' -o -name '*.png' -o -name '*.svg' \) \
+      -print0 2>/dev/null | sort -z | xargs -0 sha256sum 2>/dev/null; } | sha256sum | cut -d' ' -f1 )"
+  local web_previous=""
+  [[ -f "$web_marker" ]] && web_previous="$(cat "$web_marker")"
+  if [[ -f "$root/apps/or_app/build/web/main.dart.js" && "$web_hash" == "$web_previous" ]]; then
+    echo "web editor inputs unchanged: reusing apps/or_app/build/web"
+  else
+    (cd apps/or_app && flutter --no-version-check build web --release --no-pub --no-web-resources-cdn) || exit 1
+    printf '%s' "$web_hash" > "$web_marker"
+  fi
   bash "$root/scripts/stage_web_bundle.sh" "$bundle" "$root/apps/or_app/build/web" || exit 1
   [[ -f "$bundle/data/web/index.html" && -f "$bundle/data/web/main.dart.js" ]] || {
     echo "the Flutter web bundle was not staged into $bundle/data/web" >&2
@@ -466,6 +496,11 @@ packaged_build_deb() {
   if [[ -f "$bundle/or" ]]; then
     patchelf --set-rpath '$ORIGIN/lib' "$bundle/or" || exit 1
   fi
+
+  # The bundle verifier the `or build deb` profile declares: refuses a bundle
+  # built from a test entrypoint, a leftover Android JNI asset or a host-JDK
+  # dependency before the .deb is sealed.
+  python3 "$root/scripts/check_app_bundle.py" --platform linux "$bundle" || exit 1
 
   mkdir -p "$(dirname "$deb")"
   bash scripts/package_linux_deb.sh "$bundle" "$deb" "$OR_LANE_HEAD" || exit 1
@@ -628,7 +663,8 @@ for step in "${step_list[@]}"; do
           OR_LANE_CODEC_PREFIX="$CODEC_PREFIX" OR_LANE_BUNDLE="$BUNDLE" \
           OR_LANE_DEB="$LANE_DIR/opencut-reinforced-linux-x64-$BUILD_MODE.deb" \
           OR_LANE_BUILD_MODE="$BUILD_MODE" \
-          OR_LANE_HEAD="$head" OR_LANE_FFMPEG_COPYING="$copying" OR_LANE_CODEC_NOTICES="$notices"
+          OR_LANE_HEAD="$head" OR_LANE_FFMPEG_COPYING="$copying" OR_LANE_CODEC_NOTICES="$notices" \
+          OR_BUILDER_HOME="${HOME}"
         run_step deb "$log" "$(step_command_text deb)" \
           python3 scripts/run_linux_ui_preflight.py --exec \
             --ffmpeg-prefix "$FFMPEG_PREFIX" --codec-prefix "$CODEC_PREFIX" \

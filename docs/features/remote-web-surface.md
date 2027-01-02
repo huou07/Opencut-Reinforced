@@ -1,6 +1,6 @@
 # Remote Web Surface
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-30
 
 Scope: how the host serves the same editor to a browser, which projects and host
 tools the page can use, and what it deliberately does not do. The trust question is
@@ -35,16 +35,105 @@ and says so in the row, and a project still opens when the port is taken.
 
 1. Open a project in OR on the host, or create or open one from the page's Home
    screen (the server may already be running with no project open).
-2. Settings → General → Remote (web) → **Serve to the network**.
-3. Open the address the row shows (`http://<host-ip>:8737/` by default) in a browser
-   on another machine, on the same LAN or VPN.
+2. Settings → General → Remote (web) → **Serve to this machine and VPN**.
+3. Open the address the row shows (`http://127.0.0.1:8737/` on this machine, plus
+   any named VPN interface address the host advertises) in a browser.
 
-The address is the host's own outbound-facing address, chosen by asking the kernel
-for the route it would take to the internet, so a wildcard bind never prints
-`0.0.0.0` as something to type. **Copy address** puts it on the clipboard.
+The server binds only loopback (`127.0.0.1`, `::1`) and addresses of **named
+VPN interfaces on this host** (`wg*`, `tun*`, `tailscale*`, `zt*`, `ipsec*` on
+Linux; explicitly named VLAN/VPN adapters on Windows; never macOS's system
+`utun*` tunnels). Wildcards (`0.0.0.0`, `::`) and LAN addresses are refused,
+including one typed into `OR_WEB_BIND` (`OR_WEB_BIND=auto` or an unset variable
+means loopback plus named VPN interfaces). The Settings row names only those
+addresses; **Copy address** puts one on the clipboard.
 
 The server stays up while the active project changes or closes; it stops with the
 host window or the switch. Turning the switch off releases the port immediately.
+
+## 2026-12-30: Assistant composer submit reset; export fps on the page
+
+- Sending a prompt (Send button or the soft keyboard's Enter/Done) on Mobile
+  Web left the layout lifted: clearing the composer mid-composition raced
+  Android Chrome + the Flutter web engine's cached viewport geometry, the
+  soft keyboard closed, and neither a `visualViewport` resize nor the page
+  offset was reconciled (it only recovered after opening and closing the
+  keyboard again). `index.html` now tracks the keyboard open -> closed
+  transition (`keyboardIsOpen`, `keyboardWasOpen`) and always dispatches a
+  synthetic viewport resize when it ends, and exposes
+  `window.__orReconcileKeyboard`; Dart's `reconcileWebKeyboardGeometry()`
+  (called after submit, on the next frame and after the keyboard hide
+  settles) plus `FocusNode.unfocus()` on web closes the IME connection
+  deterministically and re-measures the viewport.
+- The sent prompt could reappear in the empty composer a frame later: the
+  Gboard/Vietnamese IME wrote the committed sentence back through
+  `TextInputClient.updateEditingValue`. The composer uses
+  `ComposerTextEditingController`: `clearSubmitted` empties the value
+  (composing included) and arms a short echo guard that swallows the sent text
+  or a re-composed prefix of it, re-asserting the empty editing state to the
+  DOM; new text typed by the person ends the guard, and `restoreRefused` puts
+  the text back when `AssistantController.send` returns `false` (refused
+  before dispatch). Test: `apps/or_app/test/composer_text_controller_test.dart`,
+  `apps/or_app/test/assistant_controls_test.dart`,
+  `apps/or_app/test/viewport_recovery_test.dart`.
+- The export progress badge and the Export Status Queue row show the measured
+  throughput (`42.5 fps`) when a rate exists — from the same
+  `ProjectExportJob.progressFps` / `ProjectExportQueueItem.fpsNow` the desktop
+  reads (`progress.fps` on `/api/export/status`, `fps_now` in the queue
+  snapshot).
+
+## 2026-12-29: desktop close clears the borrowed web session; caches capped
+
+- Closing a project in the desktop while the page viewed it left the borrowed
+  entry in the web workspace answering `503 WEB_SESSION_CLOSING` (its shared host
+  was closing) until a restart. `sync_from_canonical` now drops a borrowed entry
+  whose host is closing, so `/api/session` reports an empty session.
+- `web-thumbs` keeps at most 512 files (oldest pruned on write); `audio-cleanup`
+  keeps 64; stale `*.bak-*` copies in the app-support root older than 7 days are
+  removed at startup. `media` above 2 MiB is no longer embedded in the `.orproj`
+  bundle (schema 22) — it travels in the project's `media/` folder.
+- **The page sees a missing media source.** Every `/api/query` media answer
+  (`media.list`, `media.get`) and the `/api/media` and `/api/project/snapshot`
+  rows now carry `source_available`, the same `MediaSourceRef::is_available` the
+  window's rows read from the bridge. The remote gateway maps it to
+  `ProjectMediaItem.sourceAvailable` (absent → `true`, the old default). A
+  schema-22 copy whose `media/` folder was left behind now shows "Source file is
+  missing — Relink Source…" per row and the "Relink N Missing…" batch on the
+  page, instead of presenting the gone file as present and offering no repair.
+  `relink-missing` relinks the >2 MiB project-owned rows back to the folder that
+  moved (measured 2026-12-29: `Minh hoạ về AI` v22 copy without `media/` → 2
+  missing, relinked 2, 0 left).
+- **The snapshot clamps to the core page caps.** `/api/project/snapshot` clamped
+  `media_limit`/`clip_limit`/`marker_limit` to 200 while the core caps every
+  page at 100, so a caller asking for 150–200 got `INVALID_ARGUMENTS` on the
+  clips/media pages; the clamp is now the core's own `MAX_*_PAGE_SIZE`.
+- **One refresh is one read of the files.** `project.summary` (called by every
+  `/api/session`, bridge `summary()` and the viewer's 16 ms preview tick
+  through `ensure_program`) used to decode the canonical `.orproj` twice and the
+  recovery sidecar once per call while holding the host lock: 35–40 ms per
+  call on a 13 MB v21 project, so commands queued behind it for 200–1100 ms.
+  The status snapshot is now cached by the canonical + sidecar file stamps and a
+  miss reads the canonical once (`inspect_recovery_against`). A media page
+  refresh also stops re-requesting a preview that is already ready (the queue
+  was handed the whole page on every `project_changed`).
+
+## 2026-12-28: workspace watch, deferred capability probe, headless startup
+
+- The desktop window watches the support directory for atomic `tabs.json`
+  replacements (`SessionStore.watch`, directory watch + `FileSystemMoveEvent.destination`)
+  instead of reading the canonical row every 1.5 s; a 10 s safety timer remains
+  as the fallback when the store cannot watch (in-memory stores in tests) and
+  the watch re-arms if it errors or ends.
+- Home does not probe encoders: `ensure_machine_profile` builds the hardware
+  profile without the encoder open table and `ensure_machine_profile_with_encoders`
+  plans the encoder lanes when the Performance report, Export dialog or Settings
+  asks. `MachineProfile` probing restricts the Vulkan loader to hardware ICD
+  manifests (`VK_DRIVER_FILES`), so `lvp`/`gfxstream` are not loaded on a host
+  with a real GPU. `defaultEditorSettingsStore()` is one shared instance with a
+  stat-stamp cache, so `editor-settings.json` is not re-read on every open.
+- `--headless-web` skips `g_application_register` (which started the
+  `org.freedesktop.portal.Desktop` proxy) and runs a plain `GtkWindow` with the
+  session bus pointed at an unreachable socket, so a host with no session
+  D-Bus reaches `/api/health` 200 in ~130 ms instead of 42–50 s.
 
 ## What the page does
 

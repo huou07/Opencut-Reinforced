@@ -22,6 +22,9 @@ vpx_commit=6df3ec34557879fff673706f4a1d9fbd0f3a6f0e
 x264_commit=b35605ace3ddf7c1a5d67a2eb553f034aef41d55
 x264_sha256=6eeb82934e69fd51e043bd8c5b0d152839638d1ce7aa4eea65a3fedcf83ff224
 x264_url="https://code.videolan.org/videolan/x264/-/archive/$x264_commit/x264-$x264_commit.tar.bz2"
+svt_av1_version=4.3.1
+svt_av1_sha256=f2ac2447820c5b62373b215c061863260fb3be23071f875b16f674be54b08ce8
+svt_av1_url="https://github.com/AOMediaCodec/SVT-AV1/archive/refs/tags/v$svt_av1_version.zip"
 nv_headers_version=n12.2.72.0
 nv_headers_sha256=dbeaec433d93b850714760282f1d0992b1254fc3b5a6cb7d76fc1340a1e47563
 nv_headers_url="https://github.com/FFmpeg/nv-codec-headers/archive/refs/tags/$nv_headers_version.tar.gz"
@@ -280,6 +283,36 @@ if [[ "$platform" == linux ]]; then
   test -f "$prefix/lib/libx264.a"
   test -f "$prefix/lib/pkgconfig/x264.pc"
   cp "$x264_source/COPYING" "$work/X264-COPYING"
+
+  # SVT-AV1: the licence-clean software AV1 encoder (BSD-3-Clause). Linux's
+  # AV1 hardware encoders (av1_vaapi / av1_nvenc) only open on recent GPUs, so
+  # a host without them had no AV1 export at all; this static library gives
+  # every Linux host the same software AV1 lane Windows ships.
+  svt_archive="$work/svt-av1-$svt_av1_version.zip"
+  if [[ ! -f "$svt_archive" ]]; then
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors       "$svt_av1_url" --output "$svt_archive"
+  fi
+  actual_svt_sha256="$(sha256_file "$svt_archive")"
+  if [[ "$actual_svt_sha256" != "$svt_av1_sha256" ]]; then
+    echo "SVT-AV1 source SHA-256 mismatch: $actual_svt_sha256" >&2
+    exit 1
+  fi
+  if [[ ! -d "$work/SVT-AV1-$svt_av1_version" ]]; then
+    unzip -q "$svt_archive" -d "$work"
+  fi
+  svt_source="$work/SVT-AV1-$svt_av1_version"
+  svt_build="$work/svt-av1-build"
+  rm -rf "$svt_build"
+  cmake -S "$svt_source" -B "$svt_build" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -DBUILD_APPS=OFF \
+    "-DCMAKE_INSTALL_PREFIX=$prefix" \
+    -DCMAKE_INSTALL_LIBDIR=lib
+  cmake --build "$svt_build" --parallel "${OR_BUILD_JOBS:-2}"
+  cmake --install "$svt_build"
+  test -f "$prefix/lib/libSvtAv1Enc.a"
+  test -f "$prefix/lib/pkgconfig/SvtAv1Enc.pc"
+  cp "$svt_source/LICENSE.md" "$work/SVT-AV1-LICENSE" 2>/dev/null || true
 fi
 
 # Hardware H.264 needs FFmpeg's NVENC headers at build time only: the encoder
@@ -360,6 +393,10 @@ x264 commit: $x264_commit
 x264 source: https://code.videolan.org/videolan/x264
 x264 source archive SHA-256: $x264_sha256
 x264 licence: GPL-2.0-or-later, linked into the Linux FFmpeg only
+SVT-AV1 version: $svt_av1_version
+SVT-AV1 source: https://github.com/AOMediaCodec/SVT-AV1
+SVT-AV1 source archive SHA-256: $svt_av1_sha256
+SVT-AV1 licence: BSD-3-Clause, linked into Windows and Linux FFmpeg
 EOF
 inherited_pkg_config_path="${PKG_CONFIG_PATH:-}"
 export PKG_CONFIG_PATH="$pkgconfig${inherited_pkg_config_path:+:$inherited_pkg_config_path}"
@@ -375,3 +412,4 @@ fi
 printf 'Codec dependency install: %s\n' "$prefix"
 pkg-config --modversion opus
 pkg-config --modversion vpx
+if [[ "$platform" == linux ]]; then pkg-config --modversion SvtAv1Enc; fi

@@ -706,9 +706,15 @@ pub fn plan_machine_profile(
                 .to_owned(),
         );
     }
-    if environment.app_tree_read_only {
+    // A read-only application tree is the normal Flatpak state (the sandbox
+    // mounts `/app` read-only and the app already keeps caches/settings under
+    // XDG_DATA_HOME/XDG_CACHE_HOME); the Settings "Sandbox" row already says so,
+    // so a warning line there on every Flatpak launch is noise (2026-12-30
+    // audit). Only a non-sandbox host whose app folder is unexpectedly read-only
+    // gets the warning.
+    if environment.app_tree_read_only && !environment.flatpak {
         warnings.push(
-            "the application tree is read-only (sandbox); caches use XDG_DATA_HOME/XDG_CACHE_HOME"
+            "the application folder is read-only; caches and settings are kept in XDG_DATA_HOME/XDG_CACHE_HOME"
                 .to_owned(),
         );
     }
@@ -717,27 +723,13 @@ pub fn plan_machine_profile(
             .push("XDG_DATA_HOME or XDG_CACHE_HOME is not writable; caches may fail".to_owned());
     }
     let render = plan_render(&gpus, wgpu, render_gpu.as_deref(), &mut warnings);
-    let mut selections = Vec::new();
-    for (codec, bit_depth) in [
-        ("h264", 8u8),
-        ("h264", 10u8),
-        ("hevc", 8u8),
-        ("hevc", 10u8),
-        ("vp9", 8u8),
-        ("vp9", 10u8),
-        ("av1", 8u8),
-        ("av1", 10u8),
-    ] {
-        selections.push(plan_encode_selection(
-            codec,
-            bit_depth,
-            &encoders.entries,
-            &gpus,
-            encode_device.as_deref(),
-            disable_hw,
-            &mut warnings,
-        ));
-    }
+    let selections = plan_encode_selections(
+        &gpus,
+        &encoders.entries,
+        encode_device.as_deref(),
+        disable_hw,
+        &mut warnings,
+    );
     let threads = plan_threads(&cpu);
     let fingerprint = format!(
         "{:08x}",
@@ -766,6 +758,43 @@ pub fn plan_machine_profile(
         warnings,
         fingerprint,
     }
+}
+
+/// Plans the eight encoder lanes for the whole codec/bit-depth matrix.
+///
+/// Split from `plan_machine_profile` so the composition root can build the
+/// hardware profile without probing encoders at startup and fill the encoder
+/// lanes later, when a surface actually asks for them. Probing opens FFmpeg
+/// encoders and (on Linux) libva/iHD, which Home does not need.
+pub fn plan_encode_selections(
+    gpus: &[GpuProfile],
+    entries: &[EncoderProbeEntry],
+    encode_device: Option<&str>,
+    disable_hw: bool,
+    warnings: &mut Vec<String>,
+) -> Vec<EncodeSelection> {
+    let mut selections = Vec::new();
+    for (codec, bit_depth) in [
+        ("h264", 8u8),
+        ("h264", 10u8),
+        ("hevc", 8u8),
+        ("hevc", 10u8),
+        ("vp9", 8u8),
+        ("vp9", 10u8),
+        ("av1", 8u8),
+        ("av1", 10u8),
+    ] {
+        selections.push(plan_encode_selection(
+            codec,
+            bit_depth,
+            entries,
+            gpus,
+            encode_device,
+            disable_hw,
+            warnings,
+        ));
+    }
+    selections
 }
 
 fn fnv1a(text: &str) -> u32 {
@@ -842,6 +871,7 @@ mod tests {
             opens_8bit: eight,
             opens_10bit: ten,
             max_dimension: max,
+            hardware: true,
         }
     }
 
@@ -875,6 +905,7 @@ mod tests {
             opens_8bit: eight,
             opens_10bit: ten,
             max_dimension: 0,
+            hardware: false,
         }
     }
 
@@ -1482,8 +1513,10 @@ mod tests {
                 .iter()
                 .any(|warning| warning.contains("Flatpak sandbox"))
         );
+        // A Flatpak's read-only app tree is its normal state: no "read-only"
+        // warning noise on every launch (the Sandbox row already describes it).
         assert!(
-            profile
+            !profile
                 .warnings
                 .iter()
                 .any(|warning| warning.contains("read-only"))
@@ -1493,6 +1526,28 @@ mod tests {
                 .warnings
                 .iter()
                 .any(|warning| warning.contains("not writable"))
+        );
+    }
+
+    #[test]
+    fn a_non_sandbox_read_only_app_tree_still_warns() {
+        let mut sysfs = base_sysfs();
+        sysfs.app_tree_read_only = true;
+        let env = env(&[("XDG_SESSION_TYPE", "x11"), ("DISPLAY", ":0")]);
+        let profile = plan_machine_profile(
+            "deb-x86",
+            &sysfs,
+            &env,
+            &EncoderProbeTable::default(),
+            &WgpuAdapterSnapshot::default(),
+        );
+        assert!(!profile.environment.flatpak);
+        assert!(profile.environment.app_tree_read_only);
+        assert!(
+            profile
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("read-only"))
         );
     }
 

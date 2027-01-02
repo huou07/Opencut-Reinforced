@@ -47,8 +47,49 @@ pub(crate) fn voices() -> Response {
         }
     }
     let mut espeak_error: Option<String> = None;
-    if let Some(program) = espeak_program() {
-        match Command::new(&program).arg("--voices").output() {
+    match system_voice_program() {
+        Some(SystemVoice::Say(program)) => {
+            match Command::new(&program).args(["-v", "?"]).output() {
+                Ok(output) if output.status.success() => {
+                    for (name, locale) in parse_say_voices(&String::from_utf8_lossy(&output.stdout))
+                    {
+                        if !seen.insert(name.clone()) {
+                            continue;
+                        }
+                        voices.push(serde_json::json!({
+                            "name": name,
+                            "locale": locale,
+                        }));
+                    }
+                }
+                Ok(output) => {
+                    espeak_error = Some(format!(
+                        "{} could not list voices: {}",
+                        program.display(),
+                        String::from_utf8_lossy(&output.stderr).trim()
+                    ));
+                }
+                Err(error) => {
+                    espeak_error = Some(format!("{} could not start: {error}", program.display()));
+                }
+            }
+        }
+        Some(SystemVoice::Sapi(program)) => match sapi_list_voices(&program) {
+            Ok(list) => {
+                for (name, locale) in list {
+                    if !seen.insert(name.clone()) {
+                        continue;
+                    }
+                    voices.push(serde_json::json!({
+                        "name": name,
+                        "locale": locale,
+                    }));
+                }
+            }
+            Err(error) => espeak_error = Some(error),
+        },
+        Some(SystemVoice::Espeak(program)) => match Command::new(&program).arg("--voices").output()
+        {
             Ok(output) if output.status.success() => {
                 for line in String::from_utf8_lossy(&output.stdout).lines() {
                     let columns: Vec<&str> = line.split_whitespace().collect();
@@ -78,12 +119,10 @@ pub(crate) fn voices() -> Response {
             Err(error) => {
                 espeak_error = Some(format!("{} could not start: {error}", program.display()));
             }
+        },
+        None => {
+            espeak_error = Some(system_voice_unavailable_message().to_owned());
         }
-    } else {
-        espeak_error = Some(
-            "espeak-ng is not installed on the host; install it to use installed narration."
-                .to_owned(),
-        );
     }
     if voices.is_empty() {
         return Response::error(
@@ -169,13 +208,13 @@ pub(crate) fn synthesize(request: &Request) -> Response {
         None => None,
     };
     let espeak = if local_voice.is_none() {
-        match espeak_program() {
+        match system_voice_program() {
             Some(program) => Some(program),
             None => {
                 return Response::error(
                     503,
                     "WEB_TTS_UNAVAILABLE",
-                    "espeak-ng is not installed on the host; install it to use installed narration.",
+                    system_voice_unavailable_message(),
                 );
             }
         }
@@ -222,7 +261,7 @@ pub(crate) fn synthesize(request: &Request) -> Response {
                     &format!("the narration file could not be written: {error}"),
                 );
             }
-        } else if let Some(program) = espeak.as_deref()
+        } else if let Some(program) = espeak.as_ref()
             && let Err(message) = speak(program, voice, rate as u32, text, &file)
         {
             return Response::error(503, "WEB_TTS_FAILED", &message);
@@ -311,11 +350,11 @@ pub(crate) fn preview(request: &Request) -> Response {
             body: bytes,
         };
     }
-    let Some(program) = espeak_program() else {
+    let Some(program) = system_voice_program() else {
         return Response::error(
             503,
             "WEB_TTS_UNAVAILABLE",
-            "espeak-ng is not installed on the host; install it to use installed narration.",
+            system_voice_unavailable_message(),
         );
     };
     let Some(root) = app_data_root() else {
@@ -713,25 +752,399 @@ fn read_chunked(
     Ok(())
 }
 
-fn speak(program: &Path, voice: &str, rate: u32, text: &str, output: &Path) -> Result<(), String> {
+/// The system speech synthesizer on this host: `say` on macOS, `espeak-ng` on
+/// the freedesktop hosts (and Windows, where it is only a fallback).
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum SystemVoice {
+    Espeak(PathBuf),
+    Say(PathBuf),
+    /// Windows SAPI 5 / OneCore through Windows PowerShell's `System.Speech`
+    /// (the program is `powershell.exe`). The text is written to the child's
+    /// UTF-8 stdin, never to the command line.
+    Sapi(PathBuf),
+}
+
+impl SystemVoice {
+    fn program(&self) -> &Path {
+        match self {
+            Self::Espeak(path) | Self::Say(path) | Self::Sapi(path) => path,
+        }
+    }
+}
+
+/// The Windows SAPI voice-listing script: one `Name<TAB>Locale<TAB>Gender` line
+/// per installed voice, UTF-8 on stdout. Pure text so the parse is tested
+/// without Windows.
+pub(crate) const SAPI_LIST_VOICES_SCRIPT: &str = concat!(
+    "$ErrorActionPreference='Stop'; ",
+    "[Console]::OutputEncoding=[Text.Encoding]::UTF8; ",
+    "Add-Type -AssemblyName System.Speech; ",
+    "$s=New-Object System.Speech.Synthesis.SpeechSynthesizer; ",
+    "foreach($v in $s.GetInstalledVoices()){ ",
+    "$i=$v.VoiceInfo; ",
+    "if($v.Enabled){ [Console]::Out.WriteLine(($i.Name + \"`t\" + $i.Culture.Name + \"`t\" + $i.Gender)) } }; ",
+    "$s.Dispose()"
+);
+
+/// The Windows SAPI synthesis script: reads the utterance from UTF-8 stdin,
+/// takes the voice/rate/output path from environment variables (so a path with
+/// spaces or Vietnamese diacritics never goes through a command line), and
+/// writes a 48 kHz PCM WAV (`SetOutputToWaveFile` uses the synthesizer's
+/// default 22.05 kHz? no: SAPI 5 writes `SpeechAudioFormatInfo` 48 kHz 16-bit
+/// mono when given it).
+pub(crate) const SAPI_SPEAK_SCRIPT: &str = concat!(
+    "$ErrorActionPreference='Stop'; ",
+    "[Console]::InputEncoding=[Text.Encoding]::UTF8; ",
+    "$text=[Console]::In.ReadToEnd(); ",
+    "Add-Type -AssemblyName System.Speech; ",
+    "$s=New-Object System.Speech.Synthesis.SpeechSynthesizer; ",
+    "$v=$env:OR_SAPI_VOICE; if($v -and $v -ne 'default'){ try { $s.SelectVoice($v) } catch { Write-Error ('voice not found: ' + $v); exit 3 } }; ",
+    "$r=[int]$env:OR_SAPI_RATE; if($r -lt -10){$r=-10}; if($r -gt 10){$r=10}; $s.Rate=$r; ",
+    "$fmt=New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(48000,[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen,[System.Speech.AudioFormat.AudioChannel]::Mono); ",
+    "$s.SetOutputToWaveFile($env:OR_SAPI_OUTPUT,$fmt); ",
+    "$s.Speak($text); ",
+    "$s.Dispose()"
+);
+
+/// Parses the `Name<TAB>Locale<TAB>Gender` lines of [`SAPI_LIST_VOICES_SCRIPT`].
+fn parse_sapi_voices(output: &str) -> Vec<(String, String)> {
+    let mut voices = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for line in output.lines() {
+        let mut columns = line.split('\t');
+        let Some(name) = columns
+            .next()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        else {
+            continue;
+        };
+        // A SAPI line is `Name<TAB>Locale<TAB>Gender`; a line without a
+        // locale column is not a voice row.
+        let Some(locale) = columns
+            .next()
+            .map(str::trim)
+            .filter(|locale| locale.contains('-') || locale.contains('_'))
+        else {
+            continue;
+        };
+        let locale = locale.replace('-', "_");
+        if !seen.insert(name.to_owned()) {
+            continue;
+        }
+        voices.push((name.to_owned(), locale));
+    }
+    voices
+}
+
+/// The SAPI `Rate` (-10..=10) closest to the espeak-style words-per-minute
+/// `rate` the narration dialog sends (175 wpm is SAPI's normal middle).
+fn sapi_rate_from_wpm(rate: u32) -> i32 {
+    let delta = (rate as i64 - 175) / 12;
+    delta.clamp(-10, 10) as i32
+}
+
+/// The hidden PowerShell invocation for a SAPI script: no profile, non-
+/// interactive, no window. The script itself is passed as `-Command` text
+/// (ASCII), never user data.
+fn sapi_command(program: &Path, script: &str) -> Command {
+    let mut command = Command::new(program);
+    command.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        script,
+    ]);
+    command
+}
+
+/// Waits for a child to exit within `timeout` and returns its captured output.
+///
+/// Kills the child on timeout (through `host().kill_process_tree`) so a hung
+/// powershell/voice helper is never left behind.
+fn wait_with_timeout(mut child: Child, timeout: Duration) -> Result<std::process::Output, String> {
+    let pid = child.id();
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let stdout_reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut handle) = stdout {
+            let _ = handle.read_to_end(&mut bytes);
+        }
+        bytes
+    });
+    let stderr_reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut handle) = stderr {
+            let _ = handle.read_to_end(&mut bytes);
+        }
+        bytes
+    });
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() >= timeout => {
+                or_platform::host().kill_process_tree(pid).ok();
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
+                return Err(format!(
+                    "the helper did not finish within {} seconds",
+                    timeout.as_secs()
+                ));
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(25)),
+            Err(error) => {
+                let _ = child.kill();
+                return Err(format!("the helper could not be waited for: {error}"));
+            }
+        }
+    };
+    let stdout = stdout_reader.join().unwrap_or_default();
+    let stderr = stderr_reader.join().unwrap_or_default();
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+fn sapi_list_voices(program: &Path) -> Result<Vec<(String, String)>, String> {
+    let mut command = sapi_command(program, SAPI_LIST_VOICES_SCRIPT);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = or_platform::host()
+        .spawn_child(&mut command)
+        .map_err(|error| format!("SAPI could not start: {error}"))?;
+    let output = wait_with_timeout(child, SPEECH_TIMEOUT)?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(format!(
+            "SAPI could not list voices: {}",
+            if detail.is_empty() {
+                "exit without a message".to_owned()
+            } else {
+                detail
+            }
+        ));
+    }
+    Ok(parse_sapi_voices(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// Parses `say -v ?` output: `Name   lang_REGION  # comment`.
+fn parse_say_voices(output: &str) -> Vec<(String, String)> {
+    let mut voices = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for line in output.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let without_comment = line.split('#').next().unwrap_or(line).trim();
+        let columns: Vec<&str> = without_comment.split_whitespace().collect();
+        // Names may contain spaces ("Samantha", "Siri Female"): the locale is the
+        // last column that still looks like `ll_RR` / `ll-RR`.
+        let Some((locale, name_columns)) = columns.split_last() else {
+            continue;
+        };
+        if columns.len() < 2 || !locale.contains('_') && !locale.contains('-') || locale.len() < 4 {
+            continue;
+        }
+        let name = name_columns.join(" ");
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        voices.push((name, locale.replace('-', "_")));
+    }
+    voices
+}
+
+/// Rewrites an espeak-ng WAV (16-bit PCM, typically 22050 Hz mono) at 48 kHz,
+/// linear-interpolating the samples. A WAV that is already 48 kHz is left
+/// untouched; a non-PCM or unreadable file is returned as an error rather than
+/// silently kept at the wrong rate.
+fn normalize_espeak_wav_to_48k(path: &Path) -> Result<(), String> {
+    const TARGET_RATE: u32 = 48_000;
+    let bytes =
+        fs::read(path).map_err(|error| format!("the espeak WAV could not be read: {error}"))?;
+    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err("espeak did not write a RIFF/WAVE file".to_owned());
+    }
+    let mut offset = 12usize;
+    let mut channels = 0u16;
+    let mut rate = 0u32;
+    let mut data: &[u8] = &[];
+    while offset + 8 <= bytes.len() {
+        let id = &bytes[offset..offset + 4];
+        let size = u32::from_le_bytes(
+            bytes[offset + 4..offset + 8]
+                .try_into()
+                .map_err(|_| "the WAV header is truncated".to_owned())?,
+        ) as usize;
+        let body = offset + 8;
+        if id == b"fmt " && size >= 16 && body + 16 <= bytes.len() {
+            let format = u16::from_le_bytes([bytes[body], bytes[body + 1]]);
+            channels = u16::from_le_bytes([bytes[body + 2], bytes[body + 3]]);
+            rate = u32::from_le_bytes(
+                bytes[body + 4..body + 8]
+                    .try_into()
+                    .map_err(|_| "the WAV format is truncated".to_owned())?,
+            );
+            let bits = u16::from_le_bytes([bytes[body + 14], bytes[body + 15]]);
+            if format != 1 || bits != 16 || channels == 0 {
+                return Err("espeak wrote a WAV that is not 16-bit PCM".to_owned());
+            }
+        } else if id == b"data" {
+            let end = (body + size).min(bytes.len());
+            data = &bytes[body..end];
+        }
+        offset = body.saturating_add(size).saturating_add(size & 1);
+        if size == 0 && id != b"data" {
+            break;
+        }
+    }
+    if rate == 0 || data.is_empty() {
+        return Err("the espeak WAV has no PCM audio data".to_owned());
+    }
+    if rate == TARGET_RATE {
+        return Ok(());
+    }
+    let frames = data.len() / (2 * channels as usize);
+    let target_frames = (frames as u64 * TARGET_RATE as u64 / rate as u64).max(1) as usize;
+    let mut resampled: Vec<i16> = Vec::with_capacity(target_frames * channels as usize);
+    if frames == 1 {
+        // A single frame: repeat it.
+        for _ in 0..target_frames {
+            for channel in 0..channels as usize {
+                let sample = data
+                    .get(channel * 2..channel * 2 + 2)
+                    .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+                    .unwrap_or(0);
+                resampled.push(sample);
+            }
+        }
+    } else {
+        for frame in 0..target_frames {
+            let position = frame as f64 * (frames - 1) as f64 / (target_frames - 1) as f64;
+            let lower = position.floor() as usize;
+            let upper = (lower + 1).min(frames - 1);
+            let fraction = position - position.floor();
+            for channel in 0..channels as usize {
+                let at = |frame: usize| -> f32 {
+                    let base = frame * channels as usize * 2 + channel * 2;
+                    data.get(base..base + 2)
+                        .map(|pair| i16::from_le_bytes([pair[0], pair[1]]) as f32)
+                        .unwrap_or(0.0)
+                };
+                let value = at(lower) + (at(upper) - at(lower)) * fraction as f32;
+                resampled.push(value.round().clamp(-32768.0, 32767.0) as i16);
+            }
+        }
+    }
+    let data_bytes = resampled.len() * 2;
+    let byte_rate = TARGET_RATE * channels as u32 * 2;
+    let mut out = Vec::with_capacity(44 + data_bytes);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&((36 + data_bytes) as u32).to_le_bytes());
+    out.extend_from_slice(b"WAVE");
+    out.extend_from_slice(b"fmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&channels.to_le_bytes());
+    out.extend_from_slice(&TARGET_RATE.to_le_bytes());
+    out.extend_from_slice(&byte_rate.to_le_bytes());
+    out.extend_from_slice(&(channels * 2).to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(data_bytes as u32).to_le_bytes());
+    for sample in resampled {
+        out.extend_from_slice(&sample.to_le_bytes());
+    }
+    let temporary = path.with_extension("wav.tmp");
+    fs::write(&temporary, &out)
+        .map_err(|error| format!("the 48 kHz espeak WAV could not be written: {error}"))?;
+    fs::rename(&temporary, path)
+        .map_err(|error| format!("the 48 kHz espeak WAV could not be saved: {error}"))
+}
+
+fn speak(
+    program: &SystemVoice,
+    voice: &str,
+    rate: u32,
+    text: &str,
+    output: &Path,
+) -> Result<(), String> {
     let spoken = if text.starts_with('-') {
         format!(" {text}")
     } else {
         text.to_owned()
     };
-    let mut child = Command::new(program)
-        .arg("-v")
-        .arg(voice)
-        .arg("-s")
-        .arg(rate.to_string())
-        .arg("-w")
-        .arg(output)
-        .arg(spoken)
-        .stdin(Stdio::null())
+    let mut command = if let SystemVoice::Sapi(powershell) = program {
+        let mut command = sapi_command(powershell, SAPI_SPEAK_SCRIPT);
+        command.env("OR_SAPI_VOICE", voice.trim());
+        command.env("OR_SAPI_RATE", sapi_rate_from_wpm(rate).to_string());
+        command.env("OR_SAPI_OUTPUT", output);
+        command
+    } else {
+        Command::new(program.program())
+    };
+    let stdin = if matches!(program, SystemVoice::Sapi(_)) {
+        // The utterance travels on stdin as UTF-8, so Vietnamese diacritics and
+        // any other script survive regardless of the console code page.
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    };
+    match program {
+        SystemVoice::Sapi(_) => {}
+        SystemVoice::Espeak(_) => {
+            command
+                .arg("-v")
+                .arg(voice)
+                .arg("-s")
+                .arg(rate.to_string())
+                .arg("-w")
+                .arg(output)
+                .arg(&spoken);
+        }
+        SystemVoice::Say(_) => {
+            // `say` takes the voice by name; its default voice is used when the
+            // browser sent an espeak language id (`en-us`) that no macOS voice
+            // is called.
+            let trimmed = voice.trim();
+            if !trimmed.is_empty() && trimmed != "default" && !trimmed.contains('-') {
+                command.arg("-v").arg(trimmed);
+            } else if trimmed == "en-us" || trimmed == "en_us" {
+                command.arg("-v").arg("en_US");
+            }
+            command
+                .arg("-r")
+                .arg(rate.to_string())
+                .arg("-o")
+                .arg(output)
+                .arg("--data-format=LEI16@48000")
+                .arg(&spoken);
+        }
+    }
+    command
+        .stdin(stdin)
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("{} could not start: {error}", program.display()))?;
+        .stderr(Stdio::piped());
+    let mut child = or_platform::host()
+        .spawn_child(&mut command)
+        .map_err(|error| format!("{} could not start: {error}", program.program().display()))?;
+    if let SystemVoice::Sapi(_) = program
+        && let Some(mut input) = child.stdin.take()
+    {
+        let _ = input.write_all(spoken.as_bytes());
+        // dropping the handle closes the pipe, ending `[Console]::In.ReadToEnd()`.
+    }
     let started = Instant::now();
     loop {
         match child.try_wait() {
@@ -741,12 +1154,21 @@ fn speak(program: &Path, voice: &str, rate: u32, text: &str, output: &Path) -> R
                     let _ = handle.read_to_string(&mut stderr);
                 }
                 if status.success() {
+                    // espeak-ng writes its voice at the engine's own 22050 Hz.
+                    // Every other system voice (macOS `say` via
+                    // `--data-format=LEI16@48000`, Windows SAPI at 48000) and the
+                    // local speech engines deliver 48 kHz, and the narration
+                    // timeline is 48 kHz: normalise the espeak output so one
+                    // pack of line WAVs is not a mix of sample rates.
+                    if matches!(program, SystemVoice::Espeak(_)) {
+                        normalize_espeak_wav_to_48k(output)?;
+                    }
                     return Ok(());
                 }
                 let detail = stderr.trim();
                 return Err(format!(
                     "{} failed to speak: {}",
-                    program.display(),
+                    program.program().display(),
                     if detail.is_empty() {
                         "exit without a message"
                     } else {
@@ -759,7 +1181,7 @@ fn speak(program: &Path, voice: &str, rate: u32, text: &str, output: &Path) -> R
                 let _ = child.wait();
                 return Err(format!(
                     "{} did not finish speaking within 120 seconds",
-                    program.display()
+                    program.program().display()
                 ));
             }
             Ok(None) => thread::sleep(Duration::from_millis(25)),
@@ -767,34 +1189,72 @@ fn speak(program: &Path, voice: &str, rate: u32, text: &str, output: &Path) -> R
                 let _ = child.kill();
                 return Err(format!(
                     "{} could not be waited for: {error}",
-                    program.display()
+                    program.program().display()
                 ));
             }
         }
     }
 }
 
-fn espeak_program() -> Option<PathBuf> {
+/// The sentence a surface gets when no system voice program is available.
+///
+/// Inside the Flatpak a `sudo apt install espeak-ng` hint is useless (no apt in
+/// the sandbox); the message points at the local speech engine (VieNeu) that
+/// installs from the voiceover dialog instead (2026-12-30 audit). macOS ships
+/// `/usr/bin/say`; a missing one is a broken host, never an `apt` hint.
+fn system_voice_unavailable_message() -> &'static str {
+    if or_platform::host().identity().os == or_platform::OsFamily::MacOs {
+        "The macOS system voice (say) is unavailable. Choose the local speech engine (VieNeu) instead."
+    } else if or_platform::host().identity().os == or_platform::OsFamily::Windows {
+        "The Windows system voice (SAPI) is unavailable, or no SAPI voice is installed on this Windows image. Choose the local speech engine (VieNeu) instead."
+    } else if or_platform::is_flatpak_sandbox() {
+        "The system voice is unavailable in this Flatpak. Choose the local speech engine (VieNeu) instead."
+    } else {
+        "espeak-ng is not installed on the host; install it to use installed narration."
+    }
+}
+
+fn system_voice_program() -> Option<SystemVoice> {
+    let adapter = or_platform::host();
+    // The OS adapter answers first when it knows the platform synthesizer
+    // (macOS `say`, Windows SAPI through PowerShell). Linux keeps the espeak
+    // discovery below.
+    if let Some(found) = adapter.system_voice_program() {
+        return Some(match found.kind {
+            or_platform::SystemVoiceKind::Say => SystemVoice::Say(found.program),
+            or_platform::SystemVoiceKind::Espeak => SystemVoice::Espeak(found.program),
+            or_platform::SystemVoiceKind::Sapi => SystemVoice::Sapi(found.program),
+        });
+    }
+    if adapter.identity().os == or_platform::OsFamily::MacOs {
+        // macOS always has `/usr/bin/say`; the adapter's search dirs include
+        // `/usr/bin`, and an explicit override exists for a test lane.
+        if let Some(path) = env::var_os("OR_SAY_PATH").filter(|value| !value.is_empty()) {
+            let path = PathBuf::from(path);
+            if path.is_file() {
+                return Some(SystemVoice::Say(path));
+            }
+        }
+        return adapter.find_program("say").map(SystemVoice::Say);
+    }
     if let Some(path) = env::var_os("OR_ESPEAK_PATH").filter(|value| !value.is_empty()) {
         let path = PathBuf::from(path);
         if path.is_file() {
-            return Some(path);
+            return Some(SystemVoice::Espeak(path));
         }
     }
-    let adapter = or_platform::host();
     for name in ["espeak-ng", "espeak"] {
         if let Some(path) = adapter.find_program(name) {
-            return Some(path);
+            return Some(SystemVoice::Espeak(path));
         }
     }
     None
 }
 
 fn app_data_root() -> Option<PathBuf> {
-    or_platform::host()
-        .paths()
-        .data_home
-        .map(|root| root.join("opencut-reinforced"))
+    // macOS uses the one bundle-id root (`io.github.huou07.orApp`, honouring
+    // `OR_DATA_ROOT`); Linux keeps the existing `opencut-reinforced` folder.
+    or_platform::host().app_data_root()
 }
 
 /// The duration of the 16-bit PCM WAV written by espeak or the local server.
@@ -856,6 +1316,9 @@ struct LocalEngineSpec {
     label: &'static str,
     description: &'static str,
     repository: &'static str,
+    /// Branch or tag the source archive is fetched from when `git` is not
+    /// available; empty means the repository's default branch (`main`).
+    repository_ref: &'static str,
     homepage: &'static str,
     install_args: &'static [&'static str],
     start_args: &'static [&'static str],
@@ -868,6 +1331,7 @@ const LOCAL_ENGINE_SPECS: [LocalEngineSpec; 2] = [
         label: "VieNeu-TTS (Vietnamese)",
         description: "OpenAI-compatible Vietnamese speech with voice cloning. Downloads the engine on first use; no account or key.",
         repository: "https://github.com/pnnbao97/VieNeu-TTS.git",
+        repository_ref: "main",
         homepage: "https://github.com/pnnbao97/VieNeu-TTS",
         install_args: &["sync"],
         start_args: &["run", "python", "apps/openai_speech.py"],
@@ -878,6 +1342,7 @@ const LOCAL_ENGINE_SPECS: [LocalEngineSpec; 2] = [
         label: "Custom OpenAI-compatible server",
         description: "Any loopback server that answers GET /health and POST /v1/audio/speech. Choose this for Kokoro, Chatterbox, Piper wrappers or your own engine.",
         repository: "",
+        repository_ref: "",
         homepage: "",
         install_args: &[],
         start_args: &[],
@@ -918,32 +1383,143 @@ fn local_engine_spec(id: &str) -> Option<LocalEngineSpec> {
 }
 
 fn find_program(name: &str) -> Option<PathBuf> {
-    if let Some(paths) = env::var_os("PATH") {
-        for directory in env::split_paths(&paths) {
-            let candidate = directory.join(name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    if let Some(home) = env::var_os("HOME") {
-        let home = PathBuf::from(home);
-        for directory in [home.join(".local/bin"), home.join(".cargo/bin")] {
-            let candidate = directory.join(name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
+    find_program_in(
+        name,
+        env::var_os("PATH").as_deref(),
+        env::var_os("HOME")
+            .or_else(|| env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+            .as_deref(),
+    )
 }
 
+/// Finds `name` on `path`, then in the per-user installer folders `uv` and
+/// `pip --user` write to (`$HOME/.local/bin`, `$HOME/.cargo/bin`).
+///
+/// Pure so the answer `ensure_uv` depends on after bootstrapping `uv` can be
+/// tested without changing the process environment. The 2026-12-30 audit
+/// carried two contradictory notes about this lookup; this is the one rule both
+/// the desktop Dart `HostPlatform.findExecutable` and this function follow.
+fn find_program_in(
+    name: &str,
+    path: Option<&std::ffi::OsStr>,
+    home: Option<&Path>,
+) -> Option<PathBuf> {
+    let mut directories: Vec<PathBuf> = Vec::new();
+    if let Some(paths) = path {
+        directories.extend(env::split_paths(paths));
+    }
+    if let Some(home) = home {
+        directories.push(home.join(".local/bin"));
+        directories.push(home.join(".cargo/bin"));
+    }
+    // The adapter's standard optional-tool folders (Windows: `%LOCALAPPDATA%\Programs`,
+    // `%APPDATA%\npm`, `%SystemRoot%\System32`; macOS: Homebrew; Linux: `/usr/local/bin`).
+    directories.extend(or_platform::host().program_search_directories());
+    // PATHEXT-aware: `uv` resolves `uv.exe`/`uv.cmd` on Windows and the bare
+    // name on POSIX. Never used for a runtime link dependency.
+    or_platform::find_in_directories(&directories, name)
+}
+
+/// The source archive URL for an engine's repository at `repository_ref`.
+///
+/// The GitHub tarball endpoint redirects to codeload and needs no `git`; the
+/// archive unpacks with one top-level folder that `--strip-components=1`
+/// removes. Empty when the repository is not a GitHub HTTPS URL (the custom
+/// server has none).
+fn repository_archive_url(repository: &str, repository_ref: &str) -> Option<String> {
+    let trimmed = repository.trim().trim_end_matches('/');
+    let base = trimmed.strip_suffix(".git").unwrap_or(trimmed);
+    let rest = base.strip_prefix("https://github.com/")?;
+    let mut parts = rest.split('/');
+    let owner = parts.next().filter(|value| !value.is_empty())?;
+    let repo = parts.next().filter(|value| !value.is_empty())?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let reference = if repository_ref.trim().is_empty() {
+        "main"
+    } else {
+        repository_ref.trim()
+    };
+    Some(format!(
+        "https://github.com/{owner}/{repo}/archive/refs/heads/{reference}.tar.gz"
+    ))
+}
+
+/// Whether an engine directory holds an installed, usable engine.
+///
+/// The source tree (`pyproject.toml`) plus the virtual environment `uv sync`
+/// creates (`.venv`) is the same rule Dart's `LocalTtsServerManager.isInstalled`
+/// uses. A `.git` folder alone is not enough: a clone whose `uv sync` failed is
+/// half-installed and the UI must offer the install again.
+fn engine_directory_installed(directory: &Path) -> bool {
+    directory.join("pyproject.toml").is_file() && directory.join(".venv").is_dir()
+}
+
+/// The canonical engine folder, migrating an engine installed by an older
+/// build from the legacy `opencut-reinforced/tts/<id>` folder once.
+///
+/// Both the desktop Dart manager and this host keep engines under
+/// `app_support_root()/tts/<id>` (Linux: `$XDG_DATA_HOME/io.github.huou07.or_app/tts/<id>`).
+/// An older build put them under `$XDG_DATA_HOME/opencut-reinforced/tts/<id>`;
+/// this moves that folder into place on first access so an already-installed
+/// engine keeps working, and never deletes a legacy folder it could not move
+/// cleanly.
 fn local_engine_directory(spec: LocalEngineSpec) -> Result<PathBuf, String> {
-    crate::assistant::app_support_root()
-        .map(|root| root.join("tts").join(spec.id))
-        .ok_or_else(|| {
-            "the host has no application support directory for local speech engines".to_owned()
-        })
+    let root = crate::assistant::app_support_root().ok_or_else(|| {
+        "the host has no application support directory for local speech engines".to_owned()
+    })?;
+    let canonical = root.join("tts").join(spec.id);
+    if canonical.exists() {
+        return Ok(canonical);
+    }
+    if let Some(legacy_root) = app_data_root() {
+        adopt_legacy_engine(&legacy_root.join("tts").join(spec.id), &canonical);
+    }
+    Ok(canonical)
+}
+
+/// Moves a legacy engine folder (`opencut-reinforced/tts/<id>`) into the shared
+/// support root (`io.github.huou07.or_app/tts/<id>`) when the canonical folder
+/// does not exist yet. Never overwrites a canonical folder; on a rename across
+/// filesystems it copies first and removes the legacy tree only after the copy
+/// landed, so a failure leaves both copies rather than losing the engine.
+fn adopt_legacy_engine(legacy: &Path, canonical: &Path) {
+    if canonical.exists() || !legacy.is_dir() {
+        return;
+    }
+    if let Some(parent) = canonical.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if fs::rename(legacy, canonical).is_err() && copy_engine_tree(legacy, canonical).is_ok() {
+        let _ = fs::remove_dir_all(legacy);
+    }
+}
+
+fn copy_engine_tree(source: &Path, target: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(target)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = target.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_engine_tree(&from, &to)?;
+        } else if kind.is_symlink() {
+            if let Ok(link) = fs::read_link(&from) {
+                // The host adapter creates the symlink where the OS allows it
+                // unprivileged (Unix); on Windows (no SeCreateSymbolicLinkPrivilege
+                // by default) the link target is copied instead.
+                if or_platform::host().recreate_symlink(&link, &to).is_err() && link.is_file() {
+                    let _ = fs::copy(&link, &to);
+                }
+            }
+        } else {
+            fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
 }
 
 fn local_engine_installed(spec: LocalEngineSpec) -> bool {
@@ -951,7 +1527,7 @@ fn local_engine_installed(spec: LocalEngineSpec) -> bool {
         return true;
     }
     local_engine_directory(spec)
-        .map(|directory| directory.join(".git").is_dir())
+        .map(|directory| engine_directory_installed(&directory))
         .unwrap_or(false)
 }
 
@@ -997,7 +1573,7 @@ fn local_engine_json(spec: LocalEngineSpec, healthy: bool) -> serde_json::Value 
     let installed = if !spec.installable {
         true
     } else {
-        directory.join(".git").is_dir()
+        engine_directory_installed(&directory)
     };
     let uv_available = find_program("uv").is_some();
     let (owned, starting, installing, install_error, error) = {
@@ -1042,18 +1618,17 @@ fn local_engine_json(spec: LocalEngineSpec, healthy: bool) -> serde_json::Value 
     })
 }
 
-fn local_engines_response(healthy: bool) -> Response {
+fn local_engines_payload(healthy: bool) -> serde_json::Value {
     let engines: Vec<serde_json::Value> = LOCAL_ENGINE_SPECS
         .iter()
         .copied()
         .map(|spec| local_engine_json(spec, healthy))
         .collect();
-    Response::json(
-        200,
-        serde_json::json!({ "engines": engines })
-            .to_string()
-            .into_bytes(),
-    )
+    serde_json::json!({ "engines": engines })
+}
+
+fn local_engines_response(healthy: bool) -> Response {
+    Response::json(200, local_engines_payload(healthy).to_string().into_bytes())
 }
 
 pub(crate) fn local_engines() -> Response {
@@ -1117,6 +1692,219 @@ fn ensure_uv(directory: &Path, log: &mut fs::File) -> Result<PathBuf, String> {
         .ok_or_else(|| "uv was installed but was not found on PATH or in ~/.local/bin".to_owned())
 }
 
+/// Downloads the engine's source archive with `curl` and unpacks it into
+/// `directory` with `tar --strip-components=1` (no `git` on this host).
+///
+/// The archive lands in a temp file beside the engine folder and is removed
+/// after extraction; a failed download or unpack leaves `directory` without
+/// `pyproject.toml`, so `local_engine_installed` stays false and the install
+/// can be retried.
+fn fetch_engine_archive(
+    spec: LocalEngineSpec,
+    directory: &Path,
+    log: &mut fs::File,
+) -> Result<(), String> {
+    let url = repository_archive_url(spec.repository, spec.repository_ref)
+        .ok_or_else(|| "the engine repository has no downloadable GitHub archive".to_owned())?;
+    let curl = find_program("curl").ok_or_else(|| {
+        "curl is required to download the engine source but was not found".to_owned()
+    })?;
+    let tar = find_program("tar").ok_or_else(|| {
+        "tar is required to unpack the engine source but was not found".to_owned()
+    })?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    // Download and unpack beside the engine directory (its parent, on the same
+    // volume as the installed tree), not in the OS temp directory: the archive
+    // can be large (a model-heavy speech engine), `/tmp` is a small tmpfs on
+    // many Linux hosts, and a cross-filesystem `rename` of the unpacked tree
+    // into the engine directory would fail with EXDEV. Both the archive and the
+    // staging folder are removed in this function on every return.
+    let work_root = directory.parent().unwrap_or(directory);
+    fs::create_dir_all(work_root)
+        .map_err(|error| format!("the engine work folder could not be created: {error}"))?;
+    let archive = work_root.join(format!("or-engine-{}-{stamp}.tar.gz", std::process::id()));
+    let result = (|| -> Result<(), String> {
+        append_log(log, &format!("downloading {url}"));
+        let download_args = vec![
+            "--fail".to_owned(),
+            "--location".to_owned(),
+            "--silent".to_owned(),
+            "--show-error".to_owned(),
+            "--output".to_owned(),
+            archive.to_string_lossy().into_owned(),
+            url,
+        ];
+        run_engine_step(
+            &curl,
+            &download_args,
+            directory,
+            log,
+            "engine source download",
+        )?;
+        unpack_engine_archive(&tar, &archive, directory, log, work_root)
+    })();
+    let _ = fs::remove_file(&archive);
+    result
+}
+
+/// Unpacks a GitHub source archive into a staging folder beside `directory`,
+/// checks the source tree has `pyproject.toml`, then moves the entries into
+/// `directory`. A truncated archive or a failed unpack leaves `directory` as it
+/// was and removes the staging folder (2026-12-30 audit: tarball install with
+/// no `git` on PATH must not leave a half-extracted engine behind).
+fn unpack_engine_archive(
+    tar: &Path,
+    archive: &Path,
+    directory: &Path,
+    log: &mut fs::File,
+    staging_root: &Path,
+) -> Result<(), String> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    let staging = staging_root.join(format!("or-engine-stage-{}-{stamp}", std::process::id()));
+    fs::create_dir_all(&staging)
+        .map_err(|error| format!("the engine staging folder could not be created: {error}"))?;
+    let result = (|| -> Result<(), String> {
+        let unpack_args = vec![
+            "-xzf".to_owned(),
+            archive.to_string_lossy().into_owned(),
+            "--strip-components=1".to_owned(),
+            "-C".to_owned(),
+            staging.to_string_lossy().into_owned(),
+        ];
+        run_engine_step(tar, &unpack_args, &staging, log, "engine source unpack")?;
+        if !staging.join("pyproject.toml").is_file() {
+            return Err("the engine source archive had no pyproject.toml".to_owned());
+        }
+        move_engine_tree(&staging, directory)
+    })();
+    let _ = fs::remove_dir_all(&staging);
+    result
+}
+
+/// Moves every entry of `source` into `target`, replacing same-named entries.
+fn move_engine_tree(source: &Path, target: &Path) -> Result<(), String> {
+    fs::create_dir_all(target)
+        .map_err(|error| format!("the engine folder could not be created: {error}"))?;
+    let entries = fs::read_dir(source).map_err(|error| error.to_string())?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let to = target.join(&name);
+        let from = entry.path();
+        if entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+            if to.is_dir() {
+                move_engine_tree(&from, &to)?;
+            } else {
+                fs::rename(&from, &to).map_err(|error| error.to_string())?;
+            }
+        } else {
+            if to.exists() {
+                let _ = fs::remove_file(&to);
+            }
+            fs::rename(&from, &to).map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod archive_tests {
+    use super::*;
+
+    fn tar_archive(root: &Path, folder: &str, files: &[(&str, &str)], name: &str) -> PathBuf {
+        let source = root.join(folder);
+        fs::create_dir_all(&source).unwrap();
+        for (file, contents) in files {
+            fs::write(source.join(file), contents).unwrap();
+        }
+        let archive = root.join(name);
+        let status = Command::new("tar")
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(root)
+            .arg(folder)
+            .status()
+            .expect("tar starts");
+        assert!(status.success(), "tar failed");
+        archive
+    }
+
+    #[test]
+    fn a_source_archive_unpacks_into_the_engine_folder_without_leaving_staging() {
+        let scratch = or_scratch::Scratch::new("or-web-engine-tarball");
+        let archive = tar_archive(
+            scratch.path(),
+            "VieNeu-TTS-main",
+            &[("pyproject.toml", "[project]\n"), ("app.py", "print(1)\n")],
+            "engine.tar.gz",
+        );
+        let directory = scratch.path().join("engine");
+        let mut log = fs::File::create(scratch.path().join("engine.log")).unwrap();
+        let tar = PathBuf::from("tar");
+        unpack_engine_archive(&tar, &archive, &directory, &mut log, scratch.path())
+            .expect("unpacks");
+        assert!(directory.join("pyproject.toml").is_file());
+        assert!(directory.join("app.py").is_file());
+        let leftovers: Vec<_> = fs::read_dir(scratch.path())
+            .unwrap()
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| name.starts_with("or-engine-stage-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "staging folders left behind: {leftovers:?}"
+        );
+    }
+
+    #[test]
+    fn a_broken_archive_leaves_the_engine_folder_as_it_was() {
+        let scratch = or_scratch::Scratch::new("or-web-engine-tarball-broken");
+        let directory = scratch.path().join("engine");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("keep.txt"), "old").unwrap();
+        let archive = scratch.path().join("broken.tar.gz");
+        fs::write(&archive, b"not a tar archive").unwrap();
+        let mut log = fs::File::create(scratch.path().join("engine.log")).unwrap();
+        let tar = PathBuf::from("tar");
+        let error = unpack_engine_archive(&tar, &archive, &directory, &mut log, scratch.path())
+            .expect_err("a broken archive is refused");
+        assert!(error.contains("engine source unpack"), "{error}");
+        assert!(!directory.join("pyproject.toml").exists());
+        assert_eq!(
+            fs::read_to_string(directory.join("keep.txt")).unwrap(),
+            "old"
+        );
+    }
+
+    #[test]
+    fn an_archive_without_pyproject_is_refused_and_does_not_touch_the_engine_folder() {
+        let scratch = or_scratch::Scratch::new("or-web-engine-tarball-empty");
+        let archive = tar_archive(
+            scratch.path(),
+            "VieNeu-TTS-main",
+            &[("README.md", "no project file")],
+            "engine.tar.gz",
+        );
+        let directory = scratch.path().join("engine");
+        let mut log = fs::File::create(scratch.path().join("engine.log")).unwrap();
+        let tar = PathBuf::from("tar");
+        let error = unpack_engine_archive(&tar, &archive, &directory, &mut log, scratch.path())
+            .expect_err("an archive without pyproject.toml is refused");
+        assert!(error.contains("pyproject.toml"), "{error}");
+        assert!(
+            !directory.exists(),
+            "the engine folder must not be half-populated"
+        );
+    }
+}
+
 fn install_local_engine(spec: LocalEngineSpec) {
     let result = (|| -> Result<(), String> {
         let directory = local_engine_directory(spec)?;
@@ -1130,18 +1918,39 @@ fn install_local_engine(spec: LocalEngineSpec) {
             .open(&log_path)
             .map_err(|error| format!("the install log could not be opened: {error}"))?;
         append_log(&mut log, "installing the local speech engine");
-        if !directory.join(".git").is_dir() {
-            let git = find_program("git").ok_or_else(|| {
-                "Git is required to install this engine but was not found".to_owned()
-            })?;
-            let arguments = vec![
-                "clone".to_owned(),
-                "--depth".to_owned(),
-                "1".to_owned(),
-                spec.repository.to_owned(),
-                ".".to_owned(),
-            ];
-            run_engine_step(&git, &arguments, &directory, &mut log, "git clone")?;
+        // The source tree is what `uv sync` needs. Prefer `git` when the host
+        // has it (keeps the shallow clone and its provenance), otherwise fetch
+        // the GitHub source archive with `curl` and unpack it with `tar` — both
+        // are in the Flatpak runtime and on a stock Linux host, so a machine
+        // without `git` can still install the engine (2026-12-30 audit).
+        if !directory.join("pyproject.toml").is_file() && !directory.join(".git").is_dir() {
+            match find_program("git") {
+                Some(git) => {
+                    let arguments = vec![
+                        "clone".to_owned(),
+                        "--depth".to_owned(),
+                        "1".to_owned(),
+                        if spec.repository_ref.is_empty() {
+                            String::new()
+                        } else {
+                            "--branch".to_owned()
+                        },
+                    ];
+                    let mut arguments: Vec<String> = arguments
+                        .into_iter()
+                        .filter(|argument| !argument.is_empty())
+                        .collect();
+                    if !spec.repository_ref.is_empty() {
+                        arguments.push(spec.repository_ref.to_owned());
+                    }
+                    arguments.push(spec.repository.to_owned());
+                    arguments.push(".".to_owned());
+                    run_engine_step(&git, &arguments, &directory, &mut log, "git clone")?;
+                }
+                None => {
+                    fetch_engine_archive(spec, &directory, &mut log)?;
+                }
+            }
         }
         let uv = ensure_uv(&directory, &mut log)?;
         let arguments: Vec<String> = spec
@@ -1299,17 +2108,7 @@ pub(crate) fn local_engine_start(request: &Request) -> Response {
         }
     };
     let (program, program_arguments) = if spec.id == "custom" {
-        if cfg!(windows) {
-            (
-                PathBuf::from("cmd.exe"),
-                vec!["/c".to_owned(), command.clone()],
-            )
-        } else {
-            (
-                PathBuf::from("/bin/sh"),
-                vec!["-lc".to_owned(), command.clone()],
-            )
-        }
+        or_platform::host().shell_command(&command)
     } else {
         let uv = match ensure_uv(&directory, &mut log_file) {
             Ok(uv) => uv,
@@ -1340,25 +2139,8 @@ pub(crate) fn local_engine_start(request: &Request) -> Response {
             );
         }
     };
-    #[cfg(unix)]
-    let (mut command, group) = match find_program("setsid") {
-        Some(setsid) => {
-            let mut command = Command::new(setsid);
-            command.arg(&program).args(&program_arguments);
-            (command, true)
-        }
-        None => {
-            let mut command = Command::new(&program);
-            command.args(&program_arguments);
-            (command, false)
-        }
-    };
-    #[cfg(not(unix))]
-    let (mut command, group) = {
-        let mut command = Command::new(&program);
-        command.args(&program_arguments);
-        (command, false)
-    };
+    let mut command = Command::new(&program);
+    command.args(&program_arguments);
     command
         .current_dir(&directory)
         .stdin(Stdio::null())
@@ -1373,7 +2155,7 @@ pub(crate) fn local_engine_start(request: &Request) -> Response {
             .env("HOST", "127.0.0.1")
             .env("PORT", "8000");
     }
-    let child = match command.spawn() {
+    let child = match or_platform::host().spawn_child(&mut command) {
         Ok(child) => child,
         Err(error) => {
             let message = format!("the local speech server could not start: {error}");
@@ -1387,19 +2169,9 @@ pub(crate) fn local_engine_start(request: &Request) -> Response {
         state.child = Some(child);
         state.engine = spec.id.to_owned();
         state.error = None;
-        state.group = group;
+        state.group = false;
     }
     local_engines()
-}
-
-#[cfg(unix)]
-fn signal_engine_group(pid: u32, signal: &str) {
-    if let Some(kill) = find_program("kill") {
-        let _ = Command::new(kill)
-            .arg(format!("-{signal}"))
-            .arg(format!("-{pid}"))
-            .status();
-    }
 }
 
 pub(crate) fn local_engine_stop(request: &Request) -> Response {
@@ -1412,7 +2184,7 @@ pub(crate) fn local_engine_stop(request: &Request) -> Response {
             "no local speech engine has that id",
         );
     };
-    let (mut child, group) = {
+    let mut child = {
         let mut state = local_engine_manager().lock().unwrap();
         reap_engine_child(&mut state);
         if state.child.is_none() || state.engine != spec.id {
@@ -1422,36 +2194,25 @@ pub(crate) fn local_engine_stop(request: &Request) -> Response {
                 "no local speech server started by this host is running for that engine",
             );
         }
-        (state.child.take().unwrap(), state.group)
+        state.child.take().unwrap()
     };
     let pid = child.id();
-    #[cfg(unix)]
-    {
-        if group {
-            signal_engine_group(pid, "TERM");
-        } else {
-            let _ = child.kill();
-        }
-        let deadline = Instant::now() + Duration::from_secs(4);
-        loop {
-            match child.try_wait() {
-                Ok(Some(_)) => break,
-                _ if Instant::now() >= deadline => {
-                    if group {
-                        signal_engine_group(pid, "KILL");
-                    }
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break;
-                }
-                _ => thread::sleep(Duration::from_millis(100)),
+    // Ask politely first, then kill the whole process tree through the adapter
+    // (Unix: process group; Windows: Job Object) so a local engine's Python
+    // children never outlive the stop request.
+    or_platform::host().terminate_process(pid);
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            _ if Instant::now() >= deadline => {
+                or_platform::host().kill_process_tree(pid).ok();
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
             }
+            _ => thread::sleep(Duration::from_millis(100)),
         }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = child.kill();
-        let _ = child.wait();
     }
     {
         let mut state = local_engine_manager().lock().unwrap();
@@ -1788,11 +2549,209 @@ mod tests {
     }
 
     #[test]
+    fn say_voice_listing_parses_names_with_spaces_and_locales() {
+        let listing = "\nSamantha                en_US    # Most people recognize me by my voice.\n\
+Siri Female             vi_VN    # Vietnamese\n\
+Eddy (English (UK))     en-GB    # no comment\n\
+bad line without locale\n";
+        let voices = parse_say_voices(listing);
+        assert!(
+            voices.contains(&("Samantha".to_owned(), "en_US".to_owned())),
+            "{voices:?}"
+        );
+        assert!(
+            voices.contains(&("Siri Female".to_owned(), "vi_VN".to_owned())),
+            "{voices:?}"
+        );
+        assert!(
+            voices.contains(&("Eddy (English (UK))".to_owned(), "en_GB".to_owned())),
+            "{voices:?}"
+        );
+    }
+
+    #[test]
+    fn the_system_voice_is_say_on_macos_and_espeak_elsewhere() {
+        let is_macos = or_platform::host().identity().os == or_platform::OsFamily::MacOs;
+        let voice = system_voice_program();
+        if is_macos {
+            let voice = voice.expect("macOS always ships /usr/bin/say");
+            assert!(matches!(voice, SystemVoice::Say(_)), "{voice:?}");
+            assert!(system_voice_unavailable_message().contains("say"));
+        } else if let Some(voice) = voice {
+            assert!(matches!(voice, SystemVoice::Espeak(_)), "{voice:?}");
+        }
+    }
+
+    #[test]
+    fn the_macos_say_engine_writes_a_48khz_pcm_wav() {
+        if or_platform::host().identity().os != or_platform::OsFamily::MacOs {
+            return;
+        }
+        let Some(voice) = system_voice_program() else {
+            return;
+        };
+        let scratch = or_scratch::Scratch::new("or-web-say");
+        let output = scratch.join("say.wav");
+        speak(&voice, "en-us", 180, "hello from the test", &output).expect("say writes a WAV");
+        let bytes = std::fs::read(&output).expect("the WAV exists");
+        assert!(bytes.starts_with(b"RIFF"));
+        let duration = wav_duration_ms_bytes(&bytes).expect("a readable WAV header");
+        assert!(duration > 0, "duration {duration}");
+        // --data-format=LEI16@48000: `say` writes a JUNK chunk before `fmt `,
+        // so locate the fmt chunk rather than assuming a fixed offset.
+        let fmt = bytes
+            .windows(4)
+            .position(|window| window == b"fmt ")
+            .expect("a fmt chunk");
+        let sample_rate = u32::from_le_bytes(bytes[fmt + 12..fmt + 16].try_into().unwrap());
+        assert_eq!(sample_rate, 48_000);
+    }
+
+    #[test]
     fn a_local_voice_keeps_its_provider_prefix() {
         let voice = LocalVoice {
             id: "Ngọc Huyền".to_owned(),
             name: "Ngọc Huyền".to_owned(),
         };
         assert_eq!(local_voice_name(&voice), "Local · Ngọc Huyền");
+    }
+
+    #[test]
+    fn a_github_repository_has_a_source_archive_url_for_the_installed_ref() {
+        let vieneu = local_engine_spec("vieneu").unwrap();
+        assert_eq!(
+            repository_archive_url(vieneu.repository, vieneu.repository_ref).as_deref(),
+            Some("https://github.com/pnnbao97/VieNeu-TTS/archive/refs/heads/main.tar.gz")
+        );
+        assert_eq!(
+            repository_archive_url(vieneu.repository, "").as_deref(),
+            Some("https://github.com/pnnbao97/VieNeu-TTS/archive/refs/heads/main.tar.gz")
+        );
+        assert_eq!(
+            repository_archive_url("https://example.com/x/y", "main"),
+            None
+        );
+        assert_eq!(repository_archive_url("", "main"), None);
+    }
+
+    #[test]
+    fn an_engine_counts_as_installed_only_with_its_venv() {
+        let scratch = or_scratch::Scratch::new("or-web-engine-installed");
+        let directory = scratch.path().join("vieneu");
+        assert!(!engine_directory_installed(&directory));
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("pyproject.toml"), b"[project]\n").unwrap();
+        // Source without `.venv` is a half-installed clone whose `uv sync`
+        // never finished; the install must still be offered.
+        assert!(!engine_directory_installed(&directory));
+        fs::create_dir_all(directory.join(".venv")).unwrap();
+        assert!(engine_directory_installed(&directory));
+    }
+
+    #[test]
+    fn a_legacy_engine_folder_is_moved_to_the_shared_support_root() {
+        let scratch = or_scratch::Scratch::new("or-web-engine-migrate");
+        let legacy = scratch.path().join("opencut-reinforced/tts/vieneu");
+        let canonical = scratch.path().join("io.github.huou07.or_app/tts/vieneu");
+        fs::create_dir_all(legacy.join(".venv")).unwrap();
+        fs::write(legacy.join("pyproject.toml"), b"[project]\n").unwrap();
+        adopt_legacy_engine(&legacy, &canonical);
+        assert!(canonical.join("pyproject.toml").is_file());
+        assert!(canonical.join(".venv").is_dir());
+        assert!(!legacy.exists(), "moved, not duplicated");
+        assert!(engine_directory_installed(&canonical));
+        // A canonical folder that already exists is never overwritten by a
+        // leftover legacy copy.
+        let legacy_again = scratch.path().join("legacy2");
+        fs::create_dir_all(&legacy_again).unwrap();
+        fs::write(legacy_again.join("pyproject.toml"), b"old").unwrap();
+        adopt_legacy_engine(&legacy_again, &canonical);
+        assert_eq!(
+            fs::read_to_string(canonical.join("pyproject.toml")).unwrap(),
+            "[project]\n"
+        );
+        assert!(legacy_again.join("pyproject.toml").is_file());
+    }
+
+    #[test]
+    fn uv_bootstrapped_into_home_local_bin_is_found_without_restart() {
+        let scratch = or_scratch::Scratch::new("or-web-uv-lookup");
+        let home = scratch.path().join("home");
+        let local_bin = home.join(".local/bin");
+        fs::create_dir_all(&local_bin).unwrap();
+        let uv = local_bin.join("uv");
+        fs::write(&uv, b"#!/bin/sh\n").unwrap();
+        // `uv`'s installer puts the binary in `$HOME/.local/bin`; a PATH that
+        // never gained that folder (the app was started before the bootstrap and
+        // did not restart) still finds it through the home fallback.
+        assert_eq!(
+            find_program_in(
+                "uv",
+                Some(std::ffi::OsStr::new("/usr/bin:/bin")),
+                Some(&home)
+            ),
+            Some(uv.clone())
+        );
+        // And the same answer after a bootstrap that only wrote the file: the
+        // lookup reads the filesystem each time, so no restart is needed.
+        assert_eq!(
+            find_program_in("uv", Some(std::ffi::OsStr::new("")), Some(&home)),
+            Some(uv)
+        );
+    }
+
+    #[test]
+    fn a_program_on_path_wins_over_the_home_fallback() {
+        let scratch = or_scratch::Scratch::new("or-web-uv-path-wins");
+        let home = scratch.path().join("home");
+        let bin = scratch.path().join("bin");
+        fs::create_dir_all(home.join(".local/bin")).unwrap();
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(home.join(".local/bin/uv"), b"home").unwrap();
+        fs::write(bin.join("uv"), b"path").unwrap();
+        let path = bin.as_os_str();
+        assert_eq!(
+            find_program_in("uv", Some(path), Some(&home)),
+            Some(bin.join("uv"))
+        );
+        // Nothing on PATH and nothing in the home folders → nothing found.
+        assert_eq!(
+            find_program_in(
+                "uv",
+                Some(std::ffi::OsStr::new("")),
+                Some(&scratch.path().join("empty"))
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn sapi_voice_lines_parse_and_empty_list_is_reported() {
+        let parsed = parse_sapi_voices(
+            "Microsoft Zira Desktop\ten-US\tFemale\r\nMicrosoft David Desktop\ten-US\tMale\r\n",
+        );
+        assert_eq!(
+            parsed,
+            vec![
+                ("Microsoft Zira Desktop".to_owned(), "en_US".to_owned()),
+                ("Microsoft David Desktop".to_owned(), "en_US".to_owned()),
+            ]
+        );
+        assert!(parse_sapi_voices("").is_empty());
+        assert!(parse_sapi_voices("\r\n---\r\n").is_empty());
+        // A gapped/reduced Windows image with zero voices.
+        assert_eq!(sapi_rate_from_wpm(175), 0);
+        assert_eq!(sapi_rate_from_wpm(90), -7);
+        assert_eq!(sapi_rate_from_wpm(400), 10);
+    }
+
+    #[test]
+    fn the_sapi_script_reads_utf8_stdin_and_writes_48khz_wav() {
+        assert!(SAPI_SPEAK_SCRIPT.contains("InputEncoding"));
+        assert!(SAPI_SPEAK_SCRIPT.contains("ReadToEnd"));
+        assert!(SAPI_SPEAK_SCRIPT.contains("48000"));
+        assert!(SAPI_SPEAK_SCRIPT.contains("OR_SAPI_VOICE"));
+        assert!(SAPI_SPEAK_SCRIPT.contains("OR_SAPI_OUTPUT"));
+        assert!(!SAPI_SPEAK_SCRIPT.contains("Speak(\""));
     }
 }
