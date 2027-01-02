@@ -184,8 +184,10 @@ jobs:
       - name: Run or test macos --ci-fresh against the installed app
         run: |
           set -euo pipefail
+          # The macOS app dir is the bundle's Contents/MacOS (or `or test`'s
+          # default): the binary sits beside `or` there, never at the .app root.
           "/Applications/Opencut Reinforced.app/Contents/MacOS/or" test macos --ci-fresh --json \
-            --app-dir "/Applications/Opencut Reinforced.app" > test-macos.json
+            --app-dir "/Applications/Opencut Reinforced.app/Contents/MacOS" > test-macos.json
           python3 - <<'PY'
           import json
           report = json.load(open("test-macos.json"))
@@ -283,7 +285,7 @@ jobs:
           & $or test windows --ci-fresh --json --app-dir $appDir > test-windows.json
           @'
           import json
-          report = json.load(open("test-windows.json"))
+          report = json.load(open("test-windows.json", encoding="utf-8"))
           print("mode", report["mode"], "overall", report["overall_status"], "summary", report["summary"])
           for check in report["checks"]:
               if check["status"] != "pass":
