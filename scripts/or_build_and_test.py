@@ -323,6 +323,8 @@ def stage(target: str, package: Path, staging: Path) -> Path:
 def run_test(or_path: Path, root: Path, target: str, app_dir: Path, args: argparse.Namespace) -> dict:
     os_target = TARGETS[target]["os"]
     command = [str(or_path), "test", os_target, "--app-dir", str(app_dir), "--json"]
+    if getattr(args, "fast", False):
+        command.append("--fast")
     if args.ssh:
         command += ["--ssh", args.ssh]
     result = run(command, env=with_env(root))
@@ -380,6 +382,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="preflight and plan only; build nothing")
     parser.add_argument("--plan", action="store_true", help="print the build plan only")
     parser.add_argument("--skip-codec-rebuild", action="store_true", help="reuse an already valid codec prefix")
+    parser.add_argument("--fast", action="store_true", help="pass --fast to or test (heavy fixed-cost checks become skipped_fast)")
     parser.add_argument("--json", action="store_true", help="print the summary as JSON (default: JSON on stdout)")
     args = parser.parse_args(argv)
 

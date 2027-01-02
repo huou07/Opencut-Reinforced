@@ -48,7 +48,9 @@ Host commands: [operations/local-macos.md](../operations/local-macos.md),
 | `scripts/run_local_lane.sh`, `run_android_lane.sh`, `run_linux_ui_preflight.py`, `run_browser_lanes.sh`, `run_browser_boot.sh` | platform/preview lanes; readiness uses condition waits, not fixed sleeps |
 | `scripts/record-hosted-evidence.sh` | record hosted run for current commit |
 | `or build <deb|mac|windows>` (`crates/or_cli/src/commands/build.rs`) | one-command package per target: owns the adapter/codec/verifier/packager profile, fail-fast preflight, `--plan`/`--dry-run`/`--json`/`--ssh`; drives the per-OS scripts above |
-| `scripts/or_build_and_test.py <deb|mac|windows>` | `or build` → stage a fresh app dir from the package → `or test`; `--install` after a passing test; one Python 3 file on all three hosts |
+| `scripts/or_build_and_test.py <deb|mac|windows>` | `or build` → stage a fresh app dir from the package → `or test`; `--install` after a passing test; one Python 3 file on all three hosts; `--fast` passes `or test --fast` |
+| `scripts/or_fleet.py --deb --mac-ssh HOST --win-ssh HOST [--fast] [--json]` | optional parallel build+test on several hosts; ~5 s ssh probe reports a sleeping host `offline` at once, merges one JSON (`targets[]`, summary); local target default |
+| `or test <os> --fast` | daily-dev loop: core checks in ~9 s; JSON `mode: "fast"`, heavy checks `skipped_fast` (never `pass`); full `or test` unchanged |
 
 ## Acceptance builders
 

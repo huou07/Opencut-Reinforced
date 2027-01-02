@@ -13,6 +13,43 @@ capability.
 No credentials, keys or tokens belong in this file. Access is by host alias in
 `~/.ssh/config` and existing keys; nothing here provisions access.
 
+## Two working modes
+
+Debian is the **main development machine**. Work in one of two modes:
+
+**Daily dev (default — LOCAL, Debian only).** Short loop, no packaging, no SSH:
+
+```sh
+cargo check --locked -p or_cli            # or scripts/check-crate.sh <crate>
+(cd apps/or_app && flutter test)
+or test linux --fast                      # ~9 s: core checks, heavy steps skipped_fast
+or test linux --only render               # one suite when you changed that area
+```
+
+`--fast` is the daily loop only: the JSON carries `"mode": "fast"` and marks the
+heavy fixed-cost checks (Whisper transcription, Windows DirectML/Vulkan fallback)
+`"status": "skipped_fast"` — counted in `summary.skipped_fast`, never in
+`passed`/`not_applicable`, so a fast run is never a release certificate.
+Do **not** run `or build` (packages `.deb`/`.dmg`/`.exe`) and do **not** SSH to mac
+or win11 unless the user asks for a release or a cross-OS check.
+
+**Release / 3-OS cross-check (only when the user turns the hosts on and asks).**
+One command runs build+test on the reachable hosts in parallel and merges one JSON:
+
+```sh
+scripts/or_fleet.py --deb --mac-ssh <mac-host> --win-ssh <win-host> [--json]
+```
+
+- A sleeping host gets a ~5 s ssh probe and is reported `offline` at once (never
+  a hang); the reachable hosts still run.
+- Each target runs the FULL `or test` (no `--fast`) and `or build <target>`.
+- Host names are arguments/flags, never hardcoded in the `or` binary.
+- Single-host equivalent: `scripts/or_build_and_test.py <deb|mac|windows>`.
+
+Measurement on Debian (`1087d52f`+): `or test linux --fast` = **8.9 s** (41 pass,
+1 skipped_fast, 2 not_applicable) vs `or test linux` full = **35.8 s** (42 pass,
+0 fail, 2 n-a; Whisper transcription alone 26.9 s).
+
 ## Hosts
 
 The per-OS build recipe is now one verb (`crates/or_cli/src/commands/build.rs`):

@@ -1,6 +1,6 @@
 # Opencut Reinforced — Agent Guide
 
-Last reviewed: 2026-12-26
+Last reviewed: 2027-01-04
 
 OR is a local-first video editor with one Rust-owned project core shared by the
 Flutter UI, the `or` CLI and agents. It is **GPL-3.0-or-later from commit
@@ -39,6 +39,7 @@ something you have already decided.
 | Cross-platform / OS adapter | `docs/architecture/os-adapter-layering.md` → `docs/reference/platform-capabilities.md` + ADR 0029 | `scripts/check-crate.sh or_platform` / `or_os_adapter_deb_x86` / `or_os_adapter_mac_arm`, `python3 scripts/check_os_boundary.py` |
 | Release/package | reference release + platform page | acceptance gate |
 | Cross-OS rules (stack differences, `[SHARED]`/`[ADAPTER:*]`/`[PACKAGING]`/`[USER-ENV]` labels, one build command, `or test` in step) | `docs/architecture/os-adapter-layering.md` | `or build <deb\|mac\|windows> --plan`, `scripts/or_build_and_test.py <target>` |
+| Daily dev vs release (two modes: local fast loop on Debian, optional 3-OS parallel run) | `docs/operations/local-lab.md` | `or test linux --fast`, `scripts/or_fleet.py --deb --mac-ssh HOST --win-ssh HOST` |
 
 One rule: when you add, move or rename documentation, follow
 `docs/operations/docs-maintenance.md`; working conventions live in
@@ -54,3 +55,16 @@ into shared code; packaging is always `or build <deb|mac|windows>` or
 `scripts/or_build_and_test.py <target>`, never hand-glued FFmpeg/Flutter/packager
 commands; and every new feature or fixed defect adds its check to `or test` in
 the same change (real evidence, no fake green).
+
+Two working modes (detail in `docs/operations/local-lab.md`):
+**Daily dev (default, Debian is the main machine):** stay LOCAL — run
+`cargo check` / `scripts/check-crate.sh` / `flutter test` and
+`or test linux --fast` (or `--only <suite>`). Do NOT run `or build` to package
+`.deb`/`.dmg`/`.exe` and do NOT ssh to the Mac/Windows machines unless the user
+asks. `--fast` is the daily loop only: its JSON says `"mode": "fast"` and the
+heavy fixed-cost checks are `skipped_fast`, never `pass`.
+**Release / 3-OS cross-check (only when the user turns the hosts on and asks):**
+`scripts/or_fleet.py --deb --mac-ssh HOST --win-ssh HOST` runs all requested
+targets in parallel (a sleeping host is reported `offline` in ~5 s, never a hang)
+and merges one JSON; each runs the FULL `or test` (no `--fast`) and
+`or build <target>`. Host names are arguments, never hardcoded in `or`.

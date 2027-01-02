@@ -349,9 +349,22 @@ LAST_STEP_START_EPOCH=0
 reset_bridge_hook_cache() {
   # Flutter's native-assets hook caches the bridge and does not invalidate it when
   # the pinned FFmpeg changes, so a stale asset linked against the system FFmpeg 7
-  # is reused. Removing the cache is the remedy AGENTS.md records.
-  rm -rf "$OR_LANE_ROOT/apps/or_app/.dart_tool/hooks_runner/or_app_bridge" \
-         "$OR_LANE_ROOT/apps/or_app/.dart_tool/hooks_runner/shared/or_app_bridge/build"
+  # is reused. The cache is ~3 GB and a cold rebuild costs minutes, so it is
+  # cleared only when an INPUT changed: the FFmpeg prefix path or any
+  # or_app_bridge source. The marker holds those; unchanged inputs keep the
+  # cached asset (a warm build).
+  local app="$OR_LANE_ROOT/apps/or_app"
+  local cache="$app/.dart_tool/hooks_runner/shared/or_app_bridge/build"
+  local marker="$app/.dart_tool/or_bridge_lane_inputs"
+  local bridge_dir="$OR_LANE_ROOT/crates/or_app_bridge"
+  local current
+  current="$( { echo "ffmpeg=${OR_LANE_FFMPEG_PREFIX:-}";       if [[ -d "$bridge_dir" ]]; then         find "$bridge_dir" -type f \( -name '*.rs' -o -name 'Cargo.toml' \) -print0           | sort -z | xargs -0 sha256sum 2>/dev/null;       fi; } | sha256sum | cut -d' ' -f1 )"
+  local previous=""
+  [[ -f "$marker" ]] && previous="$(cat "$marker")"
+  if [[ "$current" != "$previous" || ! -d "$cache" ]]; then
+    rm -rf "$app/.dart_tool/hooks_runner/or_app_bridge" "$cache"
+    printf '%s' "$current" > "$marker"
+  fi
 }
 
 packaged_build_deb() {

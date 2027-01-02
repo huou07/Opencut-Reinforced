@@ -37,3 +37,10 @@ version = "0.1.33"
 edition = "2024"
 rust-version = "1.89"
 license = "GPL-3.0-or-later"
+
+# Release packages ship smaller binaries without debug symbol tables. `strip =
+# "symbols"` removes `.symtab`/`.strtab` (15 MB of `or` on Linux, similar on
+# the other hosts) with no behaviour change; `panic = "abort"` is not set
+# because the app prints a clean message on panic paths.
+[profile.release]
+strip = "symbols"

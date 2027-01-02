@@ -97,6 +97,28 @@ impl Check {
         }
     }
 
+    /// A check skipped by `--fast` because it is a heavy fixed-cost step
+    /// (Whisper transcription, the GPU/CPU fallback runs). Its status is
+    /// `skipped_fast`, never `pass`, so a fast dev run cannot be read as a
+    /// release certificate.
+    fn skipped_fast(
+        id: &str,
+        category: &str,
+        started: Instant,
+        reason: &str,
+        repro: &str,
+    ) -> Self {
+        Self {
+            id: id.to_owned(),
+            category: category.to_owned(),
+            status: "skipped_fast",
+            duration_ms: started.elapsed().as_millis() as u64,
+            evidence: json!({"reason": reason, "skipped_fast": true}),
+            error: None,
+            repro_hint: repro.to_owned(),
+        }
+    }
+
     fn not_applicable(
         id: &str,
         category: &str,
@@ -234,6 +256,10 @@ struct TestOptions {
     keep_sandbox_on_fail: bool,
     ssh: Option<String>,
     verbose: bool,
+    /// Daily-dev fast mode: run the core functional checks and mark the heavy
+    /// fixed-cost ones `skipped_fast` (never `pass`), so a fast run is never
+    /// mistaken for a full release certificate.
+    fast: bool,
 }
 
 fn parse_options(args: &[OsString], json: bool) -> Result<TestOptions, CliError> {
@@ -254,7 +280,7 @@ fn parse_options(args: &[OsString], json: bool) -> Result<TestOptions, CliError>
         &rest,
         &["--app-dir", "--only", "--ssh"],
         &["--only"],
-        &["--fail-fast", "--keep-sandbox-on-fail", "--verbose"],
+        &["--fail-fast", "--keep-sandbox-on-fail", "--verbose", "--fast"],
         json,
     )?;
     let only = options
@@ -273,6 +299,7 @@ fn parse_options(args: &[OsString], json: bool) -> Result<TestOptions, CliError>
             .and_then(|value| value.to_str())
             .map(str::to_owned),
         verbose: options.flag("--verbose"),
+        fast: options.flag("--fast"),
     })
 }
 
@@ -361,6 +388,9 @@ fn run_over_ssh(
     if options.fail_fast {
         remote_command.push_str(" --fail-fast");
     }
+    if options.fast {
+        remote_command.push_str(" --fast");
+    }
     if options.keep_sandbox_on_fail {
         remote_command.push_str(" --keep-sandbox-on-fail");
     }
@@ -433,6 +463,9 @@ struct Summary {
     passed: usize,
     failed: usize,
     not_applicable: usize,
+    /// Checks skipped by `--fast` (heavy fixed-cost steps). Separate from
+    /// `passed` and `not_applicable` so a fast run is visibly partial.
+    skipped_fast: usize,
     duration_ms: u64,
 }
 
@@ -445,6 +478,8 @@ struct TestReport {
     app_version: String,
     commit: String,
     target_install_path: String,
+    /// `"full"` (the release certificate) or `"fast"` (the daily-dev loop).
+    mode: String,
     overall_status: String,
     summary: Summary,
     checks: Vec<Check>,
@@ -460,25 +495,37 @@ impl TestReport {
             "app_version": self.app_version,
             "commit": self.commit,
             "target_install_path": self.target_install_path,
+            "mode": self.mode,
             "overall_status": self.overall_status,
             "summary": {
                 "total": self.summary.total,
                 "passed": self.summary.passed,
                 "failed": self.summary.failed,
                 "not_applicable": self.summary.not_applicable,
+                "skipped_fast": self.summary.skipped_fast,
                 "duration_ms": self.summary.duration_ms,
             },
             "checks": self.checks.iter().map(Check::to_value).collect::<Vec<_>>(),
         })
     }
 
-    fn build(target: TargetOs, app_dir: &Path, checks: Vec<Check>, started: Instant) -> Self {
+    fn build(
+        target: TargetOs,
+        app_dir: &Path,
+        checks: Vec<Check>,
+        started: Instant,
+        fast: bool,
+    ) -> Self {
         let host = or_platform::host().identity();
         let passed = checks.iter().filter(|c| c.status == "pass").count();
         let failed = checks.iter().filter(|c| c.status == "fail").count();
         let not_applicable = checks
             .iter()
             .filter(|c| c.status == "not_applicable")
+            .count();
+        let skipped_fast = checks
+            .iter()
+            .filter(|c| c.status == "skipped_fast")
             .count();
         let info = or_core::app_info();
         Self {
@@ -491,12 +538,14 @@ impl TestReport {
                 .unwrap_or("unknown")
                 .to_owned(),
             target_install_path: app_dir.display().to_string(),
+            mode: if fast { "fast" } else { "full" }.to_owned(),
             overall_status: if failed == 0 { "pass" } else { "fail" }.to_owned(),
             summary: Summary {
                 total: checks.len(),
                 passed,
                 failed,
                 not_applicable,
+                skipped_fast,
                 duration_ms: started.elapsed().as_millis() as u64,
             },
             checks,
@@ -507,16 +556,18 @@ impl TestReport {
 fn render_text(report: &TestReport) -> String {
     let mut lines = vec![
         format!(
-            "or test {} — {}",
+            "or test {} ({}) — {}",
             report.target_os,
+            report.mode,
             report.overall_status.to_uppercase()
         ),
         format!(
-            "  {} total, {} passed, {} failed, {} not applicable ({} ms)",
+            "  {} total, {} passed, {} failed, {} not applicable, {} skipped_fast ({} ms)",
             report.summary.total,
             report.summary.passed,
             report.summary.failed,
             report.summary.not_applicable,
+            report.summary.skipped_fast,
             report.summary.duration_ms
         ),
     ];
@@ -1012,7 +1063,14 @@ fn start_web(sandbox: &Sandbox, port: u16, bind: &str) -> Result<RunningWeb, Str
         if !has_display {
             let xvfb_binary = which_in(&sandbox.minimal_path(), "Xvfb")
                 .ok_or_else(|| "no DISPLAY and Xvfb is not on PATH".to_owned())?;
-            let number = 90 + (std::process::id() % 40) as u32;
+            // Pick a display number whose X socket/lock is free. A fixed
+            // `90 + pid % 40` collided with an already-running Xvfb (the
+            // headless service's :97), which then refused our child with
+            // "Authorization required" -> "cannot open display".
+            let number = (0..80)
+                .map(|offset| 90u32 + (std::process::id() + offset) % 40)
+                .find(|number| !display_in_use(*number))
+                .ok_or_else(|| "no free X display number for the headless web host".to_owned())?;
             let display_name = format!(":{number}");
             let mut xvfb_command = sandbox.command(&xvfb_binary);
             xvfb_command
@@ -1070,6 +1128,14 @@ fn which_in(path: &OsString, name: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Whether an X display number is already taken on this host: a local socket
+/// (`.X11-unix/X<n>`) or lock (`.X<n>-lock`) under the OS temp directory.
+fn display_in_use(number: u32) -> bool {
+    let temp = std::env::temp_dir();
+    temp.join(".X11-unix").join(format!("X{number}")).exists()
+        || temp.join(format!(".X{number}-lock")).exists()
 }
 
 fn wait_for_web(sandbox: &Sandbox, web: &RunningWeb) -> Result<(), String> {
@@ -1172,6 +1238,9 @@ struct RunContext<'a> {
     /// Where the sandbox model store came from (seeded from the host's
     /// canonical `Models/` read-only copy, or empty and downloaded in place).
     models_seeded: usize,
+    /// `--fast`: emit `skipped_fast` for the heavy fixed-cost checks instead of
+    /// running them (never `pass`).
+    fast: bool,
 }
 
 impl<'a> RunContext<'a> {
@@ -1201,7 +1270,7 @@ fn run_suite(target: TargetOs, options: &TestOptions) -> TestReport {
                 format!("sandbox could not be created: {error}"),
                 "or test <os> --app-dir <path>",
             ));
-            return TestReport::build(target, &app_dir, checks, started);
+            return TestReport::build(target, &app_dir, checks, started, options.fast);
         }
     };
 
@@ -1237,6 +1306,7 @@ fn run_suite(target: TargetOs, options: &TestOptions) -> TestReport {
         web_boot_ms,
         web_boot_error,
         models_seeded,
+        fast: options.fast,
     };
 
     let suites: Vec<(&str, fn(&mut RunContext) -> Vec<Check>)> = vec![
@@ -1277,7 +1347,7 @@ fn run_suite(target: TargetOs, options: &TestOptions) -> TestReport {
         stop_web(web);
     }
 
-    let report = TestReport::build(target, &app_dir, checks, started);
+    let report = TestReport::build(target, &app_dir, checks, started, options.fast);
     let failed = report.overall_status != "pass";
     if failed && options.keep_sandbox_on_fail {
         eprintln!("or test: sandbox kept at {}", sandbox.root.display());
@@ -3690,7 +3760,18 @@ fn suite_ai(context: &mut RunContext) -> Vec<Check> {
 
     // 4. Whisper: transcribe the TTS speech WAV through the web host and expect
     //    real text back (with the GPU backend the OS names).
-    {
+    //    `--fast` skips it: a CPU Whisper transcription is ~26 s of fixed cost,
+    //    far over the daily-dev loop. The check is reported `skipped_fast`, not
+    //    `pass`, so a fast run is visibly partial.
+    if context.fast {
+        checks.push(Check::skipped_fast(
+            "whisper.transcribe",
+            "ai",
+            Instant::now(),
+            "Whisper transcription is a heavy fixed-cost step; `or test` without --fast runs it",
+            &repro(target, "--only ai"),
+        ));
+    } else {
         let started = Instant::now();
         let outcome = (|| -> Result<Value, String> {
             ensure_web_project(context)?;
@@ -3871,6 +3952,24 @@ fn suite_ai_windows_fallbacks(context: &mut RunContext, speech_wav: Option<&Path
     let target = context.target;
     let sandbox = context.sandbox;
     let mut checks = Vec::new();
+
+    // The DirectML + Vulkan-whisper fallback runs transcribe/segment models and
+    // are heavy fixed-cost steps; `--fast` reports them `skipped_fast`.
+    if context.fast && target == TargetOs::Windows {
+        for id in [
+            "ai.windows_directml_cpu_fallback",
+            "ai.windows_whisper_vulkan_cpu_fallback",
+        ] {
+            checks.push(Check::skipped_fast(
+                id,
+                "ai",
+                Instant::now(),
+                "GPU/CPU fallback is a heavy fixed-cost step; `or test` without --fast runs it",
+                &repro(target, "--only ai"),
+            ));
+        }
+        return checks;
+    }
 
     if target != TargetOs::Windows {
         for id in [
@@ -5084,6 +5183,72 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fast_flag_is_parsed_and_off_by_default() {
+        let quick = match parse_options(&[OsString::from("linux"), OsString::from("--fast")], false)
+        {
+            Ok(options) => options,
+            Err(_) => panic!("--fast must parse"),
+        };
+        assert!(quick.fast);
+        let full = match parse_options(&[OsString::from("linux")], false) {
+            Ok(options) => options,
+            Err(_) => panic!("plain args must parse"),
+        };
+        assert!(!full.fast);
+    }
+
+    #[test]
+    fn a_fast_report_names_its_mode_and_keeps_skipped_fast_apart() {
+        let started = Instant::now();
+        let checks = vec![
+            Check::ok("a.pass", "runtime", started, json!({}), "or test linux --fast"),
+            Check::fail("b.fail", "ai", started, "boom".to_owned(), "or test linux --fast"),
+            Check::not_applicable("c.na", "export", started, "OS limit", "or test linux --fast"),
+            Check::skipped_fast(
+                "whisper.transcribe",
+                "ai",
+                started,
+                "heavy step",
+                "or test linux",
+            ),
+        ];
+        let report = TestReport::build(TargetOs::Linux, Path::new("/app"), checks, started, true);
+        let value = report.to_value();
+        assert_eq!(value["mode"], "fast");
+        // `skipped_fast` is its own bucket: never counted as pass or
+        // not_applicable (a fast run must not read as a release certificate).
+        assert_eq!(value["summary"]["skipped_fast"], 1);
+        assert_eq!(value["summary"]["passed"], 1);
+        assert_eq!(value["summary"]["failed"], 1);
+        assert_eq!(value["summary"]["not_applicable"], 1);
+        assert_eq!(value["summary"]["total"], 4);
+        let skipped = value["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|check| check["id"] == "whisper.transcribe")
+            .unwrap();
+        assert_eq!(skipped["status"], "skipped_fast");
+        assert_eq!(value["overall_status"], "fail");
+    }
+
+    #[test]
+    fn a_full_report_uses_mode_full_and_skipped_fast_zero() {
+        let started = Instant::now();
+        let report = TestReport::build(
+            TargetOs::Linux,
+            Path::new("/app"),
+            vec![Check::ok("a", "runtime", started, json!({}), "")],
+            started,
+            false,
+        );
+        let value = report.to_value();
+        assert_eq!(value["mode"], "full");
+        assert_eq!(value["summary"]["skipped_fast"], 0);
+        assert_eq!(value["overall_status"], "pass");
+    }
+
+    #[test]
     fn the_report_schema_has_every_required_field() {
         let started = Instant::now();
         let checks = vec![
@@ -5111,12 +5276,14 @@ mod tests {
             app_version: "0.1.33".to_owned(),
             commit: "abc12345".to_owned(),
             target_install_path: "/opt/opencut-reinforced".to_owned(),
+            mode: "full".to_owned(),
             overall_status: "fail".to_owned(),
             summary: Summary {
                 total: 3,
                 passed: 1,
                 failed: 1,
                 not_applicable: 1,
+                skipped_fast: 0,
                 duration_ms: 7,
             },
             checks,
@@ -5165,7 +5332,7 @@ mod tests {
     fn overall_status_is_pass_only_when_no_check_failed() {
         let started = Instant::now();
         let make = |checks: Vec<Check>| {
-            TestReport::build(TargetOs::Linux, Path::new("/app"), checks, started)
+            TestReport::build(TargetOs::Linux, Path::new("/app"), checks, started, false)
         };
         let green = make(vec![Check::ok("a", "runtime", started, json!({}), "")]);
         assert_eq!(green.overall_status, "pass");
