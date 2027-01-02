@@ -1,6 +1,6 @@
 # GitHub Release — Zero-Build CI + Fresh-Machine `or test`
 
-Last reviewed: 2027-01-04
+Last reviewed: 2027-01-05
 
 Purpose: how a release is built at home, attached to a **Draft** GitHub
 Release, verified on the three fresh GitHub runners by **installing the
@@ -31,6 +31,35 @@ or build / or_fleet.py           github-release.yml                     Draft  �
         ▼                                         → or test windows
 gh release create --draft
 ```
+
+## One command: `scripts/or_release.py`
+
+```sh
+python3 scripts/or_release.py --version 0.1.34 --dry-run   # preflight + plan, changes nothing
+python3 scripts/or_release.py --version 0.1.34             # the real release
+python3 scripts/or_release.py --version 0.1.34 --resume    # continue after a CI failure
+```
+
+It runs the four steps below in order and stops at the first failure:
+preflight + anti-leak gate (`scripts/check_repo.sh`, `scripts/check_release_hygiene.py`),
+version bump + PR into `main`, `scripts/or_fleet.py --sync-sha <merged>` with the
+full `or test` on the three hosts, then Draft Release → `github-release.yml`
+fresh CI → publish only when the three fresh jobs are green. A checkpoint in
+`.or-release/<version>.state.json` (gitignored) lets `--resume` continue
+without rebuilding.
+
+### First-time local config (gitignored)
+
+Machine names are not part of the repository: ssh aliases, checkout roots and
+toolchain prefixes live in one local file that `.gitignore` keeps out of git
+
+```sh
+cp .or-release.local.example.json .or-release.local.json   # fill in your hosts
+```
+
+The template `.or-release.local.example.json` is neutral (placeholders only);
+`.or-release.local.json` is per-operator and never committed. Without the file
+`or_release.py` refuses with `NO_LOCAL_CONFIG`.
 
 ## Step 1 — build and verify at home (before any tag)
 

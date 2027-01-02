@@ -1,0 +1,41 @@
+{
+  "_comment": [
+    "Copy to .or-release.local.json (gitignored) and fill in the operator's",
+    "machines. Nothing in this template names a real machine: the file is the",
+    "one place a ssh alias, a checkout root or a toolchain prefix may live.",
+    "Validated by python3 scripts/or_release.py --dry-run (it refuses a file",
+    "that would leak a path into the repository)."
+  ],
+  "dev_users": [
+    "<your-linux-user>",
+    "<your-mac-user>",
+    "<your-windows-user>"
+  ],
+  "hosts": {
+    "deb": {
+      "root": "<absolut path to this checkout>",
+      "env": {
+        "LD_LIBRARY_PATH": "<ffmpeg prefix>/lib",
+        "PATH": "<flutter bin>:<cargo bin>:/usr/local/bin:/usr/bin:/bin"
+      }
+    },
+    "mac": {
+      "ssh": "<ssh alias, e.g. mac>",
+      "root": "<checkout root on the mac>",
+      "path": "<flutter bin>:<cargo bin>:/opt/homebrew/bin",
+      "env": {
+        "OR_WHISPER_CLI_PATH": "<path to whisper-cli on the mac>"
+      }
+    },
+    "windows": {
+      "ssh": "<ssh alias, e.g. win11>",
+      "root": "<checkout root on windows>",
+      "path": "<flutter bin>:<cargo bin>:<python dir>",
+      "env": {
+        "FFMPEG_INSTALL_PREFIX": "<ffmpeg prefix on windows>",
+        "LIBCLANG_PATH": "<libclang.dll>",
+        "OR_PYTHON": "<python.exe>"
+      }
+    }
+  }
+}

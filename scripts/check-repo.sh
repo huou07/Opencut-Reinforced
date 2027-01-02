@@ -140,6 +140,9 @@ required_files=(
   scripts/check_doc_routing.py
   scripts/check_workflow_rules.py
   scripts/test_check_workflow_rules.py
+  scripts/check_release_hygiene.py
+  scripts/test_check_release_hygiene.py
+  scripts/test_or_release.py
   scripts/check_os_boundary.py
   scripts/test_check_doc_routing.py
   scripts/test_check_doc_links.py
@@ -405,6 +408,13 @@ if ! python3 scripts/check_workflow_rules.py; then
   failed=1
 fi
 run_test "the workflow-rule validator regression checks failed" python3 scripts/test_check_workflow_rules.py
+
+# The anti-leak gate and the one-command release script are the last checks
+# before something becomes public. Their fail-closed behaviour is checked
+# hermetically: a token in a commit, a taken tag and a dirty tree each block.
+run_test "the release hygiene gate checks failed" python3 scripts/test_check_release_hygiene.py
+run_test "the one-command release script checks failed" python3 scripts/test_or_release.py
+run_test "the fleet runner checks failed" python3 scripts/test_or_fleet.py
 
 # The routing validator is the only gate that sees an orphaned document, so its
 # reject-a-broken-tree behaviour needs its own regression guard.
