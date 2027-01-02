@@ -545,7 +545,11 @@ fn reexec_from_workspace_copy(args: &[OsString], json: bool) -> Option<()> {
     }
     let exe = std::env::current_exe().ok()?;
     let exe_text = exe.to_string_lossy().to_lowercase();
-    let target_marker = format!("{}target{}", std::path::MAIN_SEPARATOR, std::path::MAIN_SEPARATOR);
+    let target_marker = format!(
+        "{}target{}",
+        std::path::MAIN_SEPARATOR,
+        std::path::MAIN_SEPARATOR
+    );
     if !exe_text.contains(&target_marker.to_lowercase()) {
         return None;
     }
@@ -586,14 +590,10 @@ fn finish_failure(
             "artifacts": [],
             "error": message,
         });
-        Err(CliError::new(
-            2,
-            true,
-            "build",
-            "PREFLIGHT_FAILED",
-            message.to_owned(),
+        Err(
+            CliError::new(2, true, "build", "PREFLIGHT_FAILED", message.to_owned())
+                .with_report(document),
         )
-        .with_report(document))
     } else {
         Err(CliError::new(
             5,
@@ -730,7 +730,9 @@ fn run_preflight(
 /// the installation the previous release wrote (its canonical per-OS app dir),
 /// else `None` (the shared stager would download a CPU-only archive).
 fn whisper_cli_for(target: TargetOs) -> Option<PathBuf> {
-    if let Some(explicit) = std::env::var_os("OR_WHISPER_CLI_PATH").filter(|value| !value.is_empty()) {
+    if let Some(explicit) =
+        std::env::var_os("OR_WHISPER_CLI_PATH").filter(|value| !value.is_empty())
+    {
         return Some(PathBuf::from(explicit));
     }
     let candidate = match target {
@@ -744,9 +746,9 @@ fn whisper_cli_for(target: TargetOs) -> Option<PathBuf> {
                     .join("whisper-cli.exe")
             }),
         // The .app bundle the macOS DMG installs.
-        TargetOs::MacOs => Some(
-            PathBuf::from("/Applications/Opencut Reinforced.app/Contents/MacOS/whisper-cli"),
-        ),
+        TargetOs::MacOs => Some(PathBuf::from(
+            "/Applications/Opencut Reinforced.app/Contents/MacOS/whisper-cli",
+        )),
         TargetOs::Linux => None,
     }?;
     candidate.is_file().then_some(candidate)
@@ -859,7 +861,8 @@ fn cfg_windows_exe() -> bool {
 /// The FFmpeg prefix this host would build against: the same discovery rule the
 /// preflight uses (`FFMPEG_INSTALL_PREFIX`, then `OR_FFMPEG_PREFIX`).
 fn discovered_ffmpeg_prefix() -> Option<PathBuf> {
-    if let Some(value) = std::env::var_os("FFMPEG_INSTALL_PREFIX").filter(|value| !value.is_empty()) {
+    if let Some(value) = std::env::var_os("FFMPEG_INSTALL_PREFIX").filter(|value| !value.is_empty())
+    {
         return Some(PathBuf::from(value));
     }
     if let Some(value) = std::env::var_os("OR_FFMPEG_PREFIX").filter(|value| !value.is_empty()) {
@@ -874,7 +877,8 @@ fn discovered_ffmpeg_prefix() -> Option<PathBuf> {
 /// The pinned codec prefix the Linux lane links (x264/x265/SVT-AV1/vpx/opus):
 /// `OR_LANE_CODEC_PREFIX`, else the conventional sibling of the FFmpeg prefix.
 fn discovered_codec_prefix(root: &Path) -> Option<PathBuf> {
-    if let Some(value) = std::env::var_os("OR_LANE_CODEC_PREFIX").filter(|value| !value.is_empty()) {
+    if let Some(value) = std::env::var_os("OR_LANE_CODEC_PREFIX").filter(|value| !value.is_empty())
+    {
         return Some(PathBuf::from(value));
     }
     let ffmpeg_dir = discovered_ffmpeg_prefix()?

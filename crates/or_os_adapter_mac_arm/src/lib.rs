@@ -621,10 +621,15 @@ mod tests {
         // The loader seam names both dyld variables, prepending the library dir.
         let overrides = adapter.loader_environment(Path::new("/opt/ffmpeg-prefix/lib"));
         let names: Vec<&str> = overrides.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, vec!["DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH"]);
-        assert!(overrides.iter().all(|(_, value)| value
-            .to_string_lossy()
-            .starts_with("/opt/ffmpeg-prefix/lib")));
+        assert_eq!(
+            names,
+            vec!["DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH"]
+        );
+        assert!(overrides.iter().all(|(_, value)| {
+            value
+                .to_string_lossy()
+                .starts_with("/opt/ffmpeg-prefix/lib")
+        }));
         #[cfg(target_os = "macos")]
         assert!(adapter.loaded_library_path("libSystem").is_some());
         assert!(
