@@ -4053,14 +4053,32 @@ pub fn decode_project(encoded: &str) -> Result<ProjectDocument, ProjectCodecErro
         22 => {
             // The inline (string) form of schema 22: slab payloads are still in
             // each blob entry. A file carrying the binary store is read by
-            // `decode_project_bytes`.
-            let file: ProjectFileV21 = serde_json::from_str(encoded).map_err(|error| {
+            // `decode_project_bytes`. The encoder writes `agent_context_derived`
+            // (and the authored notes) beside the project, the same wire keys
+            // the binary-store path strips with `take_agent_notes`; the inline
+            // path has to strip them too, or a project `create_new` just saved
+            // cannot be read back (`unknown field agent_context_derived`).
+            let mut value: serde_json::Value = serde_json::from_str(encoded).map_err(|error| {
+                ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV21Data)
+            })?;
+            let (had_agent_context, manual_notes) =
+                crate::project_wire::take_agent_notes(&mut value);
+            let stripped =
+                serde_json::to_string(&value).map_err(|_| ProjectCodecError::InvalidV21Data)?;
+            let file: ProjectFileV21 = serde_json::from_str(&stripped).map_err(|error| {
                 ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV21Data)
             })?;
             if file.format != PROJECT_FORMAT_MARKER || file.schema_version != 22 {
                 return Err(ProjectCodecError::InvalidV21Data);
             }
-            ProjectDocument::from_v21(file.project)
+            let mut document = ProjectDocument::from_v21(file.project)?;
+            crate::project_wire::restore_derived_bundle_state(&mut document);
+            crate::project_wire::restore_derived_context(
+                &mut document,
+                had_agent_context,
+                manual_notes.as_deref(),
+            );
+            Ok(document)
         }
         _ => Err(ProjectCodecError::UnsupportedSchemaVersion(schema_version)),
     }

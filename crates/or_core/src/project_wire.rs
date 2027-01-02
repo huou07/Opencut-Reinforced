@@ -424,7 +424,12 @@ fn restore_derived_bundle_entries(document: &mut ProjectDocument) {
             bundle.manifest.content_hash = hash;
         }
     }
-    document.apply_portable_state(Some(bundle), None);
+    // Keep whatever context the document carried: the inline schema-22 form
+    // still holds `agent_context` (the binary-store form stripped it and
+    // `restore_derived_context` rebuilds it later), so a bundle refresh here
+    // must not clear it.
+    let context = document.portable_agent_context().cloned();
+    document.apply_portable_state(Some(bundle), context);
 }
 
 fn clips_by_media(document: &ProjectDocument) -> HashMap<MediaId, Vec<crate::ClipId>> {
