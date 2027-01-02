@@ -100,9 +100,12 @@ jobs:
           /opt/opencut-reinforced/or test linux --ci-fresh --json \
             --app-dir /opt/opencut-reinforced > test-linux.json
           python3 - <<'PY'
-          import json, sys
+          import json
           report = json.load(open("test-linux.json"))
-          print(json.dumps(report, indent=2)[:4000])
+          print("mode", report["mode"], "overall", report["overall_status"], "summary", report["summary"])
+          for check in report["checks"]:
+              if check["status"] != "pass":
+                  print("  ", check["status"], check["id"], check.get("error"))
           assert report["overall_status"] == "pass", report["overall_status"]
           assert report["summary"]["failed"] == 0, report["summary"]
           assert report["mode"] == "ci-fresh", report["mode"]
@@ -186,7 +189,10 @@ jobs:
           python3 - <<'PY'
           import json
           report = json.load(open("test-macos.json"))
-          print(json.dumps(report, indent=2)[:4000])
+          print("mode", report["mode"], "overall", report["overall_status"], "summary", report["summary"])
+          for check in report["checks"]:
+              if check["status"] != "pass":
+                  print("  ", check["status"], check["id"], check.get("error"))
           assert report["overall_status"] == "pass", report["overall_status"]
           assert report["summary"]["failed"] == 0, report["summary"]
           assert report["mode"] == "ci-fresh", report["mode"]
@@ -278,7 +284,10 @@ jobs:
           python - <<'PY'
           import json
           report = json.load(open("test-windows.json"))
-          print(json.dumps(report, indent=2)[:4000])
+          print("mode", report["mode"], "overall", report["overall_status"], "summary", report["summary"])
+          for check in report["checks"]:
+              if check["status"] != "pass":
+                  print("  ", check["status"], check["id"], check.get("error"))
           assert report["overall_status"] == "pass", report["overall_status"]
           assert report["summary"]["failed"] == 0, report["summary"]
           assert report["mode"] == "ci-fresh", report["mode"]
