@@ -428,6 +428,9 @@ pub struct RenderDevice {
     /// open several projects.
     user_shader_pipelines: Mutex<UserShaderPipelineCache>,
     adapter_info: RenderAdapterInfo,
+    /// Adapter format features said `MULTISAMPLE_X2` for both the colour and
+    /// depth formats the 2x preview uses (see `supports_two_sample_msaa`).
+    two_sample_msaa: bool,
     limits: wgpu::Limits,
 }
 
@@ -2035,6 +2038,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         });
 
         crate::trace::record_at("rd_nv12_layer", trace_init.take());
+        let two_sample_msaa = {
+            let colour = adapter.get_texture_format_features(wgpu::TextureFormat::Rgba8Unorm);
+            let depth = adapter.get_texture_format_features(wgpu::TextureFormat::Depth32Float);
+            colour.flags.sample_count_supported(2) && depth.flags.sample_count_supported(2)
+        };
         let adapter_info = RenderAdapterInfo {
             name: adapter_info.name,
             driver: adapter_info.driver,
@@ -2052,6 +2060,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         Ok(Self {
             _instance: instance,
             _adapter: adapter,
+            two_sample_msaa,
             device,
             queue,
             video_bind_group_layout,
@@ -2122,15 +2131,20 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         &self.adapter_info
     }
 
-    /// Whether 2x MSAA for `Rgba8Unorm` is supported on this device.
+    /// Whether 2x MSAA for `Rgba8Unorm` and `Depth32Float` is supported on
+    /// this device.
     ///
-    /// The downlevel defaults guarantee only 1 and 4; a 2x preview target (half
-    /// the MSAA colour/depth memory) is valid only when the adapter's own format
-    /// features were enabled (`TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES`).
+    /// The downlevel defaults guarantee only 1 and 4 samples for `Rgba8Unorm`.
+    /// Enabling `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES` lets an adapter
+    /// report its own per-format sample counts, but the feature alone is not a
+    /// promise: a device can advertise the feature and still refuse sample
+    /// count 2 for the colour/depth formats the 2x preview attaches to
+    /// (lavapipe on a GitHub runner did exactly that — the feature was
+    /// advertised and pipeline validation rejected `sample count 2`).
+    /// So the answer reads the adapter's format features for both formats: 2x
+    /// is claimed only when BOTH report `MULTISAMPLE_X2`.
     pub fn supports_two_sample_msaa(&self) -> bool {
-        self.device
-            .features()
-            .contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
+        self.two_sample_msaa
     }
 
     pub const fn limits(&self) -> &wgpu::Limits {
