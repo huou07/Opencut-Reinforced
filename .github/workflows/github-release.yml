@@ -37,6 +37,26 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Resolve the release commit from COMMIT.txt
+        id: release_meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release"
+          gh release download "$OR_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'COMMIT.txt' --dir "$RUNNER_TEMP/release"
+          commit="$(grep -oE '[0-9a-f]{40}' "$RUNNER_TEMP/release/COMMIT.txt" | head -1)"
+          test -n "$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "the draft was built from $commit"
+
+      - name: Check out the release commit (the fixture and verification scripts)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.release_meta.outputs.commit }}
+          persist-credentials: false
+
       - name: Download the draft assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -47,21 +67,6 @@ jobs:
             --pattern '*.deb' --pattern 'SHA256SUMS.txt' --pattern 'COMMIT.txt' \
             --dir download
           ls -lh download
-
-      - name: Resolve the release commit from COMMIT.txt
-        id: release_meta
-        run: |
-          set -euo pipefail
-          commit="$(grep -oE '[0-9a-f]{40}' download/COMMIT.txt | head -1)"
-          test -n "$commit"
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          echo "the draft was built from $commit"
-
-      - name: Check out the release commit (the fixture and verification scripts)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ steps.release_meta.outputs.commit }}
-          persist-credentials: false
 
       - name: Verify the SHA-256 and the commit before installing
         run: |
@@ -117,6 +122,25 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 30
     steps:
+      - name: Resolve the release commit from COMMIT.txt
+        id: release_meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release"
+          gh release download "$OR_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'COMMIT.txt' --dir "$RUNNER_TEMP/release"
+          commit="$(grep -oE '[0-9a-f]{40}' "$RUNNER_TEMP/release/COMMIT.txt" | head -1)"
+          test -n "$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the release commit (the fixture and verification scripts)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.release_meta.outputs.commit }}
+          persist-credentials: false
+
       - name: Download the draft assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -127,20 +151,6 @@ jobs:
             --pattern '*.dmg' --pattern 'SHA256SUMS.txt' --pattern 'COMMIT.txt' \
             --dir download
           ls -lh download
-
-      - name: Resolve the release commit from COMMIT.txt
-        id: release_meta
-        run: |
-          set -euo pipefail
-          commit="$(grep -oE '[0-9a-f]{40}' download/COMMIT.txt | head -1)"
-          test -n "$commit"
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
-
-      - name: Check out the release commit (the fixture and verification scripts)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ steps.release_meta.outputs.commit }}
-          persist-credentials: false
 
       - name: Verify the SHA-256 and the commit before installing
         run: |
@@ -196,6 +206,28 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
+      - name: Resolve the release commit from COMMIT.txt
+        id: release_meta
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'release'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          gh release download $env:OR_RELEASE_TAG --repo $env:GITHUB_REPOSITORY `
+            --pattern 'COMMIT.txt' --dir $dir
+          $raw = Get-Content (Join-Path $dir 'COMMIT.txt') -Raw
+          $m = [regex]::Match($raw, '[0-9a-f]{40}')
+          if (-not $m.Success) { throw 'COMMIT.txt carries no full commit sha' }
+          "commit=$($m.Value)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Check out the release commit (the fixture and verification scripts)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.release_meta.outputs.commit }}
+          persist-credentials: false
+
       - name: Download the draft assets
         shell: pwsh
         env:
@@ -207,22 +239,6 @@ jobs:
             --pattern '*windows-x64-setup.exe' --pattern 'SHA256SUMS.txt' `
             --pattern 'COMMIT.txt' --dir download
           Get-ChildItem download | Format-Table Name, Length
-
-      - name: Resolve the release commit from COMMIT.txt
-        id: release_meta
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $raw = Get-Content download/COMMIT.txt -Raw
-          $m = [regex]::Match($raw, '[0-9a-f]{40}')
-          if (-not $m.Success) { throw 'COMMIT.txt carries no full commit sha' }
-          "commit=$($m.Value)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-
-      - name: Check out the release commit (the fixture and verification scripts)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ steps.release_meta.outputs.commit }}
-          persist-credentials: false
 
       - name: Verify the SHA-256 and the commit before installing
         shell: pwsh
