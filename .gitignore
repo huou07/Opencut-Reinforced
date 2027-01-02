@@ -74,3 +74,7 @@ nohup.out
 monitor.pid
 .or-release.local.json
 .or-release/
+
+# Host-local cargo toolchain config (FFmpeg/LIBCLANG paths the lane writes on
+# the build host); never part of the tree.
+/.cargo/
