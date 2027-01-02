@@ -17,3 +17,6 @@ dc90b4a82c4b9521e2120ccba55ab715d5ea77ed:crates/or_core/src/scene3d.rs:generic-a
 564fc24f5244c4d2b39a77ea6a6770724fa7708b:scripts/test_check_release_hygiene.py:github-pat:72
 564fc24f5244c4d2b39a77ea6a6770724fa7708b:scripts/test_check_release_hygiene.py:github-pat:173
 564fc24f5244c4d2b39a77ea6a6770724fa7708b:scripts/test_or_release.py:github-pat:100
+# Same synthetic fixture, jwt rule: the first revision carries the three
+# segments joined in one literal. No credential, a placeholder.
+564fc24f5244c4d2b39a77ea6a6770724fa7708b:scripts/test_check_release_hygiene.py:jwt:83
